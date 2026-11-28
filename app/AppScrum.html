@@ -755,7 +755,7 @@
       const s = d.sprint, enCurso = s.estado === 'Activo';
       const diaN = function (x) { const dt = new Date(x + 'T12:00:00'); return ['Do', 'Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá'][dt.getDay()] + ' ' + x.substring(8); };
       const mio = d.mio;
-      const puede = d.permisos.registrar && enCurso && d.esHabil && d.hoy >= s.fechaInicio && d.hoy <= s.fechaFin;
+      const puede = d.permisos.registrar && enCurso && d.hoy >= s.fechaInicio && d.hoy <= s.fechaFin;
       const reunionHoy = d.reuniones.filter(function (r) { return r.fecha === d.hoy; })[0];
       body.innerHTML =
         '<div class="page-head" style="margin-bottom:12px"><div><h3>Daily · ' + esc(s.nombre) + '</h3><div class="small muted">' +

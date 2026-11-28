@@ -815,7 +815,8 @@ function apiRegistrarDaily_(q) {
   const hoy = hoy_();
   const fecha = q.fecha ? Validar.fecha(q.fecha, 'Fecha', true) : hoy;
   if (fecha > hoy) throw new Error('No se puede registrar el daily de un día futuro.');
-  if (!Calc.esHabil(fecha, cal)) throw new Error('Ese día no es hábil para el proyecto.');
+  // Un día no hábil (fin de semana, feriado) se puede registrar si alguien trabajó, pero no es obligatorio:
+  // no cuenta para el cumplimiento ni genera recordatorios.
   const tardio = Number(ajuste_('daily.diasTardio')) || 0;
   if (fecha < hoy && diasEntre_(fecha, hoy, cal) > tardio) {
     throw new Error(tardio ? 'Solo se puede completar el daily de hasta ' + tardio + ' día(s) hábil(es) atrás.' : 'El daily solo se registra el mismo día.');
