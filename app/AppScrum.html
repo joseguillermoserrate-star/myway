@@ -144,7 +144,7 @@
       const hechos = t.columnas[2].puntos;
       body.innerHTML =
         '<div class="page-head" style="margin-bottom:12px"><div><h3>' + esc(s.nombre) + ' <span class="tag ' + (s.estado === 'Activo' ? 'scrum' : 'gris') + '">' + esc(s.estado === 'Activo' ? 'En curso' : s.estado) + '</span></h3>' +
-          '<div class="small muted">' + f(s.fechaInicio) + ' → ' + f(s.fechaFin) + (s.diasRestantes != null ? ' · ' + s.diasRestantes + ' día(s) restante(s)' : '') + (s.objetivo ? ' · 🎯 ' + esc(s.objetivo) : '') + '</div></div>' +
+          '<div class="small muted">' + f(s.fechaInicio) + ' → ' + f(s.fechaFin) + (s.inicioEfectivo && s.inicioEfectivo !== s.fechaInicio ? ' · inició el ' + f(s.inicioEfectivo) : '') + (s.diasRestantes != null ? ' · ' + s.diasRestantes + ' día(s) restante(s)' : '') + (s.objetivo ? ' · 🎯 ' + esc(s.objetivo) : '') + '</div></div>' +
           '<div style="display:flex;gap:12px;align-items:center"><div style="width:180px"><div class="small muted">' + hechos + ' de ' + total + ' pts ejecutados</div>' +
             '<div class="bar"><span style="width:' + (total ? hechos / total * 100 : 0) + '%"></span></div></div>' +
           '<select id="selSpr" aria-label="Sprint" style="width:auto">' + U.opciones(t.sprints.map(function (x) { return { v: x.id, t: x.nombre + (x.estado === 'Activo' ? ' (en curso)' : '') }; }), s.id) + '</select></div></div>' +
@@ -614,7 +614,7 @@
       body.innerHTML =
         '<p style="margin:0 0 8px"><a href="#" id="volverSpr">← Todos los sprints</a></p>' +
         '<div class="page-head" style="margin-bottom:12px"><div><h3>' + esc(s.nombre) + ' · ' + esc(s.estado === 'Activo' ? 'En curso' : s.estado) + '</h3>' +
-          '<div class="small muted">' + f(s.fechaInicio) + ' → ' + f(s.fechaFin) + ' · ' + cap.diasSprint + ' días hábiles' + (s.objetivo ? ' · 🎯 ' + esc(s.objetivo) : '') + '</div></div>' +
+          '<div class="small muted">' + f(s.fechaInicio) + ' → ' + f(s.fechaFin) + (s.inicioEfectivo && s.inicioEfectivo !== s.fechaInicio ? ' · inició el ' + f(s.inicioEfectivo) : '') + ' · ' + cap.diasSprint + ' días hábiles' + (s.objetivo ? ' · 🎯 ' + esc(s.objetivo) : '') + '</div></div>' +
           '<div class="btn-row">' + (g && s.estado !== 'Cerrado' ? '<button id="btnEditS">Editar</button>' : '') +
             (g && s.estado === 'Planificado' && !d.hayActivo ? '<button class="primary" id="btnIni">Iniciar sprint</button>' : '') +
             (g && s.estado === 'Activo' ? '<button class="primary" id="btnCerrarS">Cerrar sprint</button>' : '') +
@@ -755,7 +755,7 @@
       const s = d.sprint, enCurso = s.estado === 'Activo';
       const diaN = function (x) { const dt = new Date(x + 'T12:00:00'); return ['Do', 'Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá'][dt.getDay()] + ' ' + x.substring(8); };
       const mio = d.mio;
-      const puede = d.permisos.registrar && enCurso && (d.esHabil || d.permiteNoHabil) && d.hoy >= s.fechaInicio && d.hoy <= s.fechaFin;
+      const puede = d.permisos.registrar && enCurso && (d.esHabil || d.permiteNoHabil) && d.hoy >= (s.inicioEfectivo || s.fechaInicio) && d.hoy <= s.fechaFin;
       const reunionHoy = d.reuniones.filter(function (r) { return r.fecha === d.hoy; })[0];
       body.innerHTML =
         '<div class="page-head" style="margin-bottom:12px"><div><h3>Daily · ' + esc(s.nombre) + '</h3><div class="small muted">' +
