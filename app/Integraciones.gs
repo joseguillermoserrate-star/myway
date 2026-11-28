@@ -2,8 +2,9 @@
  * =====================================================================
  *  Integraciones: Google Chat, "Llevar a Claude" y conector de Claude
  * =====================================================================
- *  Google Chat: cada proyecto puede tener el webhook de su espacio; los
- *  eventos importantes se publican ahí.
+ *  Google Chat y Telegram: cada proyecto puede tener el webhook de su
+ *  espacio de Chat y/o el grupo de Telegram; los eventos importantes se
+ *  publican ahí. El bot de Telegram se configura con TELEGRAM_BOT_TOKEN.
  *
  *  Llevar a Claude: arma un resumen en texto del proyecto para pegarlo en
  *  el Claude de cada persona (gratuito o de pago), sin claves ni costos.
@@ -18,6 +19,7 @@
 const ACCIONES_INTEGRACIONES = {
   contextoClaude: apiContextoClaude_,
   probarChat: apiProbarChat_,
+  telegramDetectar: apiTelegramDetectar_,
   conectorEstado: apiConectorEstado_,
   conectorCrearLlave: apiConectorCrearLlave_,
   conectorRevocarLlave: apiConectorRevocarLlave_,
@@ -34,33 +36,112 @@ function validarWebhookChat_(url) {
   return u.substring(0, 500);
 }
 
-/** Publica un mensaje en el espacio de Google Chat del proyecto (si tiene webhook). Nunca interrumpe la acción principal. */
+// ============================================================ TELEGRAM
+/** Token del bot (variable TELEGRAM_BOT_TOKEN en Coolify; el servidor la guarda como propiedad). */
+function telegramToken_() { return PropertiesService.getScriptProperties().getProperty('TELEGRAM_BOT_TOKEN') || ''; }
+function telegramApi_() { return PropertiesService.getScriptProperties().getProperty('TELEGRAM_API') || 'https://api.telegram.org'; }
+
+/** ID del chat: número (los grupos son negativos, p. ej. -1001234567890) o @canal. */
+function validarChatTelegram_(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return '';
+  if (!/^-?\d{3,20}$/.test(s) && !/^@[A-Za-z][A-Za-z0-9_]{4,31}$/.test(s)) {
+    throw new Error('El chat de Telegram debe ser un número (por ejemplo -1001234567890) o un @canal. Usa el botón "Detectar grupo".');
+  }
+  return s;
+}
+
+function llamarTelegram_(metodo, cuerpo) {
+  const token = telegramToken_();
+  if (!token) throw new Error('Falta configurar el bot de Telegram: agrega la variable TELEGRAM_BOT_TOKEN en Coolify y vuelve a desplegar.');
+  const r = UrlFetchApp.fetch(telegramApi_() + '/bot' + token + '/' + metodo, {
+    method: 'post', contentType: 'application/json; charset=UTF-8', muteHttpExceptions: true, payload: JSON.stringify(cuerpo || {})
+  });
+  let j = {};
+  try { j = JSON.parse(r.getContentText() || '{}'); } catch (e) { j = {}; }
+  return { codigo: r.getResponseCode(), datos: j };
+}
+
+/** Envía el texto al chat. Si el formato (*negrita*) da error, lo reenvía como texto simple. */
+function enviarTelegram_(chatId, texto) {
+  let r = llamarTelegram_('sendMessage', { chat_id: chatId, text: texto, parse_mode: 'Markdown', disable_web_page_preview: true });
+  if (r.codigo === 400 && /parse/i.test(String(r.datos.description || ''))) {
+    r = llamarTelegram_('sendMessage', { chat_id: chatId, text: String(texto).replace(/\*/g, ''), disable_web_page_preview: true });
+  }
+  if (r.codigo >= 300 || !r.datos.ok) return 'ERROR ' + r.codigo + (r.datos.description ? ': ' + String(r.datos.description).substring(0, 150) : '');
+  return 'ENVIADO';
+}
+
+/** Lista los grupos donde está el bot (según los mensajes recientes que recibió). */
+function apiTelegramDetectar_(q) {
+  const p = Db.get('Proyectos', requerido_(q.proyectoId, 'proyecto'));
+  if (!p) throw new Error('Proyecto no encontrado.');
+  Auth.require(p.id, 'PROY_CONFIG');
+  const r = llamarTelegram_('getUpdates', { limit: 100, allowed_updates: ['message', 'my_chat_member', 'channel_post'] });
+  if (r.codigo === 401) throw new Error('Telegram rechazó el token del bot. Revisa TELEGRAM_BOT_TOKEN en Coolify.');
+  if (r.codigo === 409) throw new Error('El bot tiene un webhook configurado y no puede listar grupos. Escribe el ID del chat a mano.');
+  if (r.codigo >= 300 || !r.datos.ok) throw new Error('No se pudo consultar Telegram (' + r.codigo + ').');
+  const vistos = {};
+  (r.datos.result || []).forEach(function (u) {
+    const m = u.message || u.channel_post || u.my_chat_member || {};
+    const c = m.chat;
+    if (!c || c.type === 'private') return;
+    vistos[c.id] = { id: String(c.id), titulo: c.title || c.username || String(c.id), tipo: c.type };
+  });
+  const chats = Object.keys(vistos).map(function (k) { return vistos[k]; });
+  return { chats: chats, bot: true };
+}
+
+// ============================================================ AVISOS (Google Chat + Telegram)
+function registrarAviso_(proy, tipo, texto, estado) {
+  try {
+    Db.tx(function (tx) { tx.append('Notificaciones', { fecha: new Date(), tipo: tipo, destinatarios: proy.id, asunto: String(texto).substring(0, 200), estado: estado }); });
+  } catch (e) { /* la bitácora no debe romper la acción */ }
+}
+
+/** Publica el mensaje en el Chat y/o Telegram del proyecto. Nunca interrumpe la acción principal. */
 function avisarChat_(p, texto) {
   const proy = p && p.id ? (Db.get('Proyectos', p.id) || p) : p;
-  if (!proy || !proy.chatWebhook) return false;
-  let estado = 'ENVIADO';
-  try {
-    const r = UrlFetchApp.fetch(proy.chatWebhook, {
-      method: 'post', contentType: 'application/json; charset=UTF-8', muteHttpExceptions: true,
-      payload: JSON.stringify({ text: texto })
-    });
-    if (r.getResponseCode() >= 300) estado = 'ERROR ' + r.getResponseCode();
-  } catch (e) { estado = 'ERROR: ' + String(e.message || e).substring(0, 200); }
-  try {
-    Db.tx(function (tx) { tx.append('Notificaciones', { fecha: new Date(), tipo: 'CHAT', destinatarios: proy.id, asunto: String(texto).substring(0, 200), estado: estado }); });
-  } catch (e) { /* la bitácora no debe romper la acción */ }
-  return estado === 'ENVIADO';
+  if (!proy || (!proy.chatWebhook && !proy.telegramChatId)) return false;
+  let alguno = false;
+  const registrar = function (tipo, estado) { if (estado === 'ENVIADO') alguno = true; registrarAviso_(proy, tipo, texto, estado); };
+  if (proy.chatWebhook) {
+    let estado = 'ENVIADO';
+    try {
+      const r = UrlFetchApp.fetch(proy.chatWebhook, {
+        method: 'post', contentType: 'application/json; charset=UTF-8', muteHttpExceptions: true,
+        payload: JSON.stringify({ text: texto })
+      });
+      if (r.getResponseCode() >= 300) estado = 'ERROR ' + r.getResponseCode();
+    } catch (e) { estado = 'ERROR: ' + String(e.message || e).substring(0, 200); }
+    registrar('CHAT', estado);
+  }
+  if (proy.telegramChatId) {
+    let estado;
+    try { estado = enviarTelegram_(proy.telegramChatId, texto); } catch (e) { estado = 'ERROR: ' + String(e.message || e).substring(0, 200); }
+    registrar('TELEGRAM', estado);
+  }
+  return alguno;
 }
 
 function apiProbarChat_(q) {
   const p = Db.get('Proyectos', requerido_(q.proyectoId, 'proyecto'));
   if (!p) throw new Error('Proyecto no encontrado.');
   Auth.require(p.id, 'PROY_CONFIG');
-  if (!p.chatWebhook) throw new Error('Primero guarda el webhook de Google Chat en la configuración del proyecto.');
-  if (!avisarChat_(p, '✅ *' + p.nombre + '*: el seguimiento del proyecto quedó conectado a este espacio.')) {
-    throw new Error('Google Chat rechazó el mensaje. Revisa que el webhook esté completo y siga activo.');
+  if (!p.chatWebhook && !p.telegramChatId) throw new Error('Primero guarda el webhook de Google Chat o el grupo de Telegram en la configuración del proyecto.');
+  const texto = '✅ *' + p.nombre + '*: el seguimiento del proyecto quedó conectado a este chat.';
+  const res = [];
+  if (p.telegramChatId) {
+    const e = enviarTelegram_(p.telegramChatId, texto);
+    registrarAviso_(p, 'TELEGRAM', texto, e);
+    if (e !== 'ENVIADO') throw new Error('Telegram no aceptó el mensaje (' + e + '). Revisa que el bot siga en el grupo y que el ID sea correcto.');
+    res.push('Telegram');
   }
-  return true;
+  if (p.chatWebhook) {
+    if (!avisarChat_(Object.assign({}, p, { telegramChatId: '' }), texto)) throw new Error('Google Chat rechazó el mensaje. Revisa que el webhook esté completo y siga activo.');
+    res.push('Google Chat');
+  }
+  return { enviados: res };
 }
 
 // ============================================================ LLEVAR A CLAUDE (resumen en texto)

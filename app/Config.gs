@@ -136,7 +136,7 @@ const SCHEMA = {
       ['actualizado', 'datetime'], ['areaId', 'string'],
       ['escalamientoDias', 'number'], ['escalamientoPct', 'number'],
       ['modRiesgos', 'bool'], ['modCostos', 'bool'], ['moneda', 'string'], ['presupuestoTotal', 'number'],
-      ['rolesUsuario', 'string'], ['chatWebhook', 'string']
+      ['rolesUsuario', 'string'], ['chatWebhook', 'string'], ['telegramChatId', 'string']
     ]
   },
   Areas: {

@@ -69,7 +69,8 @@ function catalogos_() {
     fibonacci: FIBONACCI,
     tiposEvento: TIPOS_EVENTO,
     estadosAcuerdo: ESTADOS_ACUERDO,
-    puntosMax: ajuste_('historia.puntosMax')
+    puntosMax: ajuste_('historia.puntosMax'),
+    telegram: !!telegramToken_()
   };
 }
 
@@ -229,7 +230,8 @@ function apiSaveProyecto_(p) {
     modCostos: d.modCostos === true || d.modCostos === 'true',
     moneda: txt_(d.moneda || 'Bs', 5),
     presupuestoTotal: Validar.numero(d.presupuestoTotal, 'Presupuesto total', 0, 1e11, 2),
-    chatWebhook: validarWebhookChat_(d.chatWebhook)
+    chatWebhook: validarWebhookChat_(d.chatWebhook),
+    telegramChatId: validarChatTelegram_(d.telegramChatId)
   };
   if (datos.estado === 'Cerrado' && (!d.id || (Db.get('Proyectos', d.id) || {}).estado !== 'Cerrado')) {
     throw new Error('Para cerrar el proyecto usa la pestaña "Cierre y lecciones": registra el resultado y conserva sus indicadores finales.');

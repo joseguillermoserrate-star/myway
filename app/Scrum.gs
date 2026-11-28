@@ -1420,10 +1420,7 @@ function avisoDailySM() {
   Db._reset();
   faltantesDaily_().forEach(function (x) {
     const p = x.proyecto;
-    if (p.chatWebhook) {
-      avisarChat_(p, '🕒 *' + p.nombre + '*: aún no registraron su daily de hoy: ' + x.faltan.map(nombreUsuario_).join(', ') + '.');
-      return;
-    }
+    if ((p.chatWebhook || p.telegramChatId) && avisarChat_(p, '🕒 *' + p.nombre + '*: aún no registraron su daily de hoy: ' + x.faltan.map(nombreUsuario_).join(', ') + '.')) return;
     const sm = Db.where('Miembros', { proyectoId: p.id }).filter(function (m) { return m.activo && rolTiene_(m, 'SPRINT_GESTIONAR'); })
       .map(function (m) { return String(m.email).toLowerCase(); });
     enviarCorreo_('DAILY_AVISO_SM', sm, 'Daily sin registrar hoy · ' + p.nombre,
