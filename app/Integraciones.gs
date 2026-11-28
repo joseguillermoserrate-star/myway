@@ -1,0 +1,449 @@
+/**
+ * =====================================================================
+ *  Integraciones: Google Chat, "Llevar a Claude" y conector de Claude
+ * =====================================================================
+ *  Google Chat: cada proyecto puede tener el webhook de su espacio; los
+ *  eventos importantes se publican ahí.
+ *
+ *  Llevar a Claude: arma un resumen en texto del proyecto para pegarlo en
+ *  el Claude de cada persona (gratuito o de pago), sin claves ni costos.
+ *
+ *  Conector de Claude: cada usuario genera su llave personal; el servidor
+ *  conector (Coolify) llama a doPost con esa llave y con el secreto del
+ *  servidor. La identidad sale de la llave y se aplican los mismos
+ *  permisos y validaciones que en la app.
+ * =====================================================================
+ */
+
+const ACCIONES_INTEGRACIONES = {
+  contextoClaude: apiContextoClaude_,
+  probarChat: apiProbarChat_,
+  conectorEstado: apiConectorEstado_,
+  conectorCrearLlave: apiConectorCrearLlave_,
+  conectorRevocarLlave: apiConectorRevocarLlave_,
+  conectorGenerarSecreto: apiConectorGenerarSecreto_
+};
+
+// ============================================================ GOOGLE CHAT
+function validarWebhookChat_(url) {
+  const u = String(url || '').trim();
+  if (!u) return '';
+  if (!/^https:\/\/chat\.googleapis\.com\/v1\/spaces\/[\w-]+\/messages\?/.test(u)) {
+    throw new Error('El webhook debe ser de Google Chat (empieza con https://chat.googleapis.com/v1/spaces/…). En el espacio: Apps e integraciones → Webhooks → Agregar.');
+  }
+  return u.substring(0, 500);
+}
+
+/** Publica un mensaje en el espacio de Google Chat del proyecto (si tiene webhook). Nunca interrumpe la acción principal. */
+function avisarChat_(p, texto) {
+  const proy = p && p.id ? (Db.get('Proyectos', p.id) || p) : p;
+  if (!proy || !proy.chatWebhook) return false;
+  let estado = 'ENVIADO';
+  try {
+    const r = UrlFetchApp.fetch(proy.chatWebhook, {
+      method: 'post', contentType: 'application/json; charset=UTF-8', muteHttpExceptions: true,
+      payload: JSON.stringify({ text: texto })
+    });
+    if (r.getResponseCode() >= 300) estado = 'ERROR ' + r.getResponseCode();
+  } catch (e) { estado = 'ERROR: ' + String(e.message || e).substring(0, 200); }
+  try {
+    Db.tx(function (tx) { tx.append('Notificaciones', { fecha: new Date(), tipo: 'CHAT', destinatarios: proy.id, asunto: String(texto).substring(0, 200), estado: estado }); });
+  } catch (e) { /* la bitácora no debe romper la acción */ }
+  return estado === 'ENVIADO';
+}
+
+function apiProbarChat_(q) {
+  const p = Db.get('Proyectos', requerido_(q.proyectoId, 'proyecto'));
+  if (!p) throw new Error('Proyecto no encontrado.');
+  Auth.require(p.id, 'PROY_CONFIG');
+  if (!p.chatWebhook) throw new Error('Primero guarda el webhook de Google Chat en la configuración del proyecto.');
+  if (!avisarChat_(p, '✅ *' + p.nombre + '*: el seguimiento del proyecto quedó conectado a este espacio.')) {
+    throw new Error('Google Chat rechazó el mensaje. Revisa que el webhook esté completo y siga activo.');
+  }
+  return true;
+}
+
+// ============================================================ LLEVAR A CLAUDE (resumen en texto)
+function pctTxt_(x) { return x == null ? '—' : Math.round(x * 100) + '%'; }
+function fechaTxt_(s) { return s ? String(s).substring(0, 10).split('-').reverse().join('/') : '—'; }
+
+/** Resumen del proyecto en texto plano, pensado para que Claude lo analice. */
+function contextoProyecto_(p) {
+  const L = [];
+  const r = resumenProyecto_(p);
+  L.push('PROYECTO: ' + p.nombre + ' (' + (p.tipo === 'SCRUM' ? 'Scrum' : 'Tradicional') + ')' + (r.area ? ' · Área: ' + r.area : ''));
+  L.push((p.tipo === 'SCRUM' ? 'Product Owner: ' : 'Jefe de proyecto: ') + r.responsable + (r.facilitador ? ' · Scrum Master: ' + r.facilitador : ''));
+  L.push('Periodo: ' + fechaTxt_(p.fechaInicio) + ' a ' + fechaTxt_(p.fechaFinPlan) + ' · Estado: ' + p.estado + ' · Fecha de corte: ' + fechaTxt_(hoy_()));
+  if (p.objetivo) L.push('Objetivo: ' + p.objetivo);
+  L.push('');
+  if (p.tipo === 'SCRUM') {
+    const d = apiGetDashboardScrum_({ proyectoId: p.id });
+    L.push('DIAGNÓSTICO: ' + d.diagnostico.titulo + ' ' + (d.diagnostico.detalle || ''));
+    if (!d.sinLineaBase) L.push('Avance ejecutado ' + pctTxt_(d.indicadores.realPct) + ' frente a ' + pctTxt_(d.indicadores.planPct) + ' planificado (semáforo ' + d.indicadores.semaforo + '). Fin comprometido: ' + fechaTxt_(d.fechaFinLB) + '.');
+    const s = d.sprintActual;
+    if (s) L.push('Sprint en curso: ' + s.nombre + ' (objetivo: ' + (s.objetivo || '—') + '): ' + s.hechos + ' de ' + s.puntos + ' puntos ejecutados, ' + s.diasRestantes + ' día(s) hábil(es) restante(s)' + (s.agregados ? ', ' + s.agregados + ' puntos agregados durante el sprint' : '') + '.');
+    if (d.pronostico.suficiente && d.pronostico.fecha85) L.push('Pronóstico Monte Carlo: 50% de probabilidad de terminar antes del ' + fechaTxt_(d.pronostico.fecha50) + ', 85% antes del ' + fechaTxt_(d.pronostico.fecha85) + '. Puntos pendientes: ' + d.restantes + '.');
+    if (d.velocidad.length) L.push('Velocidad (comprometido/completado): ' + d.velocidad.map(function (v) { return v.sprint + ' ' + v.comprometido + '/' + v.completado; }).join(', ') + '.');
+    if (d.cambios.n) L.push('Cambios de alcance: ' + d.cambios.n + ' (neto ' + (d.cambios.neto > 0 ? '+' : '') + d.cambios.neto + ' puntos), ' + d.cambios.sinVersion + ' sin versionar.');
+    if (d.pareto.length) L.push('Motivos de desfase: ' + d.pareto.map(function (m) { return m.motivo + ' (' + m.unidades + ' pts, ' + m.registros + ' vez/veces)'; }).join('; ') + '.');
+    if (d.cumplimientoDaily != null) L.push('Cumplimiento del daily: ' + pctTxt_(d.cumplimientoDaily) + '. Impedimentos abiertos: ' + d.impedimentos + '.');
+    const t = apiGetTablero_({ proyectoId: p.id });
+    if (t.sprint) {
+      L.push('');
+      L.push('TABLERO ' + t.sprint.nombre + ':');
+      t.columnas.forEach(function (c) {
+        L.push('- ' + c.estado + ': ' + (c.historias.length ? c.historias.map(function (h) {
+          return (h.codigo ? h.codigo + ' ' : '') + h.titulo + ' [' + (h.puntos === '' ? '?' : h.puntos) + ' pts' + (h.responsable ? ', ' + h.responsable : '') + (h.vencida ? ', vencida' : '') +
+            (h.vecesArrastrada ? ', arrastrada ' + h.vecesArrastrada + ' vez/veces' : '') + (h.observacion && c.estado === 'Observado' ? ', observación: ' + h.observacion : '') + ']';
+        }).join('; ') : 'ninguna'));
+      });
+    }
+    const daily = apiGetDaily_({ proyectoId: p.id });
+    if (daily.impedimentos.length) {
+      L.push('');
+      L.push('IMPEDIMENTOS ABIERTOS:');
+      daily.impedimentos.forEach(function (i) { L.push('- ' + i.usuario + ' (' + fechaTxt_(i.fecha) + '): ' + i.impedimento); });
+    }
+    const ev = apiListEventos_({ proyectoId: p.id });
+    if (ev.pendientes.length) {
+      L.push('');
+      L.push('ACUERDOS PENDIENTES:');
+      ev.pendientes.forEach(function (a) { L.push('- ' + a.descripcion + ' (' + a.responsable + (a.fechaLimite ? ', hasta ' + fechaTxt_(a.fechaLimite) : '') + (a.vencido ? ', VENCIDO' : '') + ')'); });
+    }
+  } else {
+    const d = apiGetDashboardTradicional_({ proyectoId: p.id });
+    L.push('DIAGNÓSTICO: ' + d.diagnostico.titulo + ' ' + (d.diagnostico.detalle || ''));
+    if (!d.sinLineaBase) L.push('Avance real ' + pctTxt_(d.indicadores.realPct) + ' frente a ' + pctTxt_(d.indicadores.planPct) + ' planificado. Fin comprometido ' + fechaTxt_(d.fechaFinLB) + ', fin proyectado ' + fechaTxt_(d.fechaFinProyectada) + '.');
+    L.push('Actividades: ' + d.conteo.actividades + ', terminadas ' + d.conteo.finalizadas + ', atrasadas ' + d.conteo.atrasadas + ', vencidas ' + d.conteo.vencidas + '.');
+    if (d.focos.length) L.push('Dónde está el atraso: ' + d.focos.map(function (f) { return f.codigoEdt + ' ' + f.nombre + ' (' + (f.responsable || 'sin responsable') + ')'; }).join('; ') + '.');
+    if (d.pareto.length) L.push('Motivos de desfase: ' + d.pareto.map(function (m) { return m.motivo + ' (' + m.dias + ' días)'; }).join('; ') + '.');
+    if (d.costos && !d.costos.sinPresupuesto) L.push('Costos: presupuesto ' + d.costos.moneda + ' ' + Math.round(d.costos.bac) + ', estimado al terminar ' + Math.round(d.costos.eac) + (d.costos.cpi != null ? ', índice de costo ' + d.costos.cpi : '') + '.');
+    L.push('');
+    L.push('FASES:');
+    d.fases.forEach(function (f) { L.push('- ' + f.codigoEdt + ' ' + f.nombre + ': real ' + pctTxt_(f.real) + ' vs plan ' + pctTxt_(f.plan) + (f.atrasadas ? ', ' + f.atrasadas + ' atrasada(s)' : '')); });
+  }
+  if (p.modRiesgos) {
+    const rs = Db.where('Riesgos', { proyectoId: p.id }).filter(function (x) { return x.estado === 'Abierto' || x.estado === 'En seguimiento'; });
+    if (rs.length) { L.push(''); L.push('RIESGOS ABIERTOS:'); rs.forEach(function (x) { L.push('- ' + x.titulo + ' (nivel ' + nivelRiesgo_(x).nivel + ', ' + x.respuesta + ')'); }); }
+  }
+  const inc = Db.where('Incidencias', { proyectoId: p.id }).filter(function (i) { return i.estado !== 'Resuelta'; });
+  if (inc.length) { L.push(''); L.push('INCIDENCIAS ABIERTAS:'); inc.forEach(function (i) { L.push('- ' + i.titulo + ' (prioridad ' + i.prioridad + (i.fechaLimite ? ', hasta ' + fechaTxt_(i.fechaLimite) : '') + ')'); }); }
+  return L.join('\n');
+}
+
+/** Texto para el botón "Llevar a Claude". tipo: estado | retro | historias */
+function apiContextoClaude_(q) {
+  const p = Db.get('Proyectos', requerido_(q.proyectoId, 'proyecto'));
+  if (!p) throw new Error('Proyecto no encontrado.');
+  Auth.requireView(p.id);
+  const base = contextoProyecto_(p);
+  if (q.tipo === 'retro' && p.tipo === 'SCRUM') {
+    const ev = apiListEventos_({ proyectoId: p.id });
+    const r = ev.eventos.filter(function (e) { return e.id === q.eventoId; })[0] || ev.eventos.filter(function (e) { return e.tipo === 'RETRO'; })[0];
+    if (!r) throw new Error('No hay una retrospectiva registrada.');
+    return { texto: 'Eres un Scrum Master experimentado. Con los datos de esta retrospectiva y el estado del proyecto, resume en pocas líneas los patrones que se repiten, ' +
+      'qué acuerdos funcionaron y propón como máximo 3 acuerdos nuevos, concretos y medibles (con responsable sugerido). Responde en español.\n\n' +
+      'RETROSPECTIVA ' + fechaTxt_(r.fecha) + ' (' + r.sprints.join(', ') + ')\nSalió bien:\n' + (r.bien || '—') + '\nA mejorar:\n' + (r.mejorar || '—') + '\nNotas: ' + (r.acta || '—') +
+      '\nAcuerdos: ' + (r.acuerdos.map(function (a) { return a.descripcion + ' (' + a.responsable + ', ' + a.estado + ')'; }).join('; ') || '—') + '\n\n' + base };
+  }
+  if (q.tipo === 'historias') {
+    return { texto: 'Eres un Product Owner experimentado. A partir del texto que pegaré abajo, redacta historias de usuario con el formato "Como [rol], quiero [acción], para [beneficio]", ' +
+      'cada una con criterios de aceptación (uno por línea, verificables) y una estimación sugerida en puntos Fibonacci (1, 2, 3, 5, 8, 13). Divide las que superen 13 puntos. ' +
+      'Tipos de usuario ya usados en el proyecto: ' + (String(p.rolesUsuario || '').split('|').filter(Boolean).join(', ') || 'ninguno todavía') + '. Responde en español, en una tabla.\n\n' +
+      'Contexto del proyecto:\n' + base + '\n\nTEXTO (requerimiento, acta o correo):\n[pega aquí el texto]' };
+  }
+  return { texto: 'Analiza el estado de este proyecto como un PMO experimentado. Explica en lenguaje simple para gerencia: cómo va, dónde está el atraso y por qué, ' +
+    'qué riesgos ves y 3 acciones concretas para la próxima semana. Sé breve (máximo 12 líneas) y responde en español.\n\n' + base };
+}
+
+// ============================================================ CONECTOR: llaves personales
+function hashLlave_(llave) {
+  const b = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(llave), Utilities.Charset.UTF_8);
+  return b.map(function (x) { return ('0' + ((x + 256) % 256).toString(16)).slice(-2); }).join('');
+}
+
+function apiConectorEstado_() {
+  const u = Auth.requireUser();
+  const hoy = hoy_();
+  const llaves = Db.where('LlavesConector', {}).filter(function (k) { return String(k.email).toLowerCase() === u.email && k.activo; })
+    .map(function (k) { return { id: k.id, nombre: k.nombre, prefijo: k.prefijo, creado: k.creado, vence: k.vence, vencida: k.vence < hoy, ultimoUso: k.ultimoUso, usos: k.usos || 0 }; });
+  const out = { activo: !!ajuste_('conector.activo'), url: ajuste_('conector.url') || '', llaves: llaves, admin: Auth.isAdmin() };
+  if (Auth.isAdmin()) out.tieneSecreto = !!PropertiesService.getScriptProperties().getProperty('CONECTOR_SECRETO');
+  return out;
+}
+
+function apiConectorCrearLlave_(q) {
+  const u = Auth.requireUser();
+  if (!ajuste_('conector.activo')) throw new Error('El administrador todavía no activó el conector de Claude (Ajustes → Parámetros).');
+  const url = ajuste_('conector.url');
+  if (!url) throw new Error('Falta configurar la dirección del servidor conector (Ajustes → Parámetros).');
+  const activas = Db.where('LlavesConector', {}).filter(function (k) { return String(k.email).toLowerCase() === u.email && k.activo && k.vence >= hoy_(); });
+  if (activas.length >= 3) throw new Error('Ya tienes 3 llaves activas. Revoca una antes de crear otra.');
+  const llave = 'spk_' + (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+  const dias = Number(ajuste_('conector.diasVigencia')) || 180;
+  const nombre = txt_(q.nombre, 60) || 'Mi Claude';
+  return Db.tx(function (tx) {
+    const k = tx.insert('LlavesConector', { email: u.email, nombre: nombre, prefijo: llave.substring(0, 12), hash: hashLlave_(llave),
+      vence: Calc.addDays(hoy_(), dias), usos: 0, activo: true });
+    // La llave completa se muestra UNA sola vez: solo se guarda su huella (hash)
+    return { id: k.id, nombre: nombre, vence: k.vence, urlConector: url + '/mcp/' + llave };
+  });
+}
+
+function apiConectorRevocarLlave_(q) {
+  const u = Auth.requireUser();
+  const k = Db.get('LlavesConector', requerido_(q.id, 'llave'));
+  if (!k) throw new Error('Llave no encontrada.');
+  if (String(k.email).toLowerCase() !== u.email && !Auth.isAdmin()) throw new Error('Solo puedes revocar tus propias llaves.');
+  return Db.tx(function (tx) { tx.update('LlavesConector', k.id, { activo: false }); return true; });
+}
+
+/** Genera (o renueva) el secreto que comparte el servidor conector con esta app. Se muestra una sola vez. */
+function apiConectorGenerarSecreto_() {
+  Auth.requireAdmin();
+  const secreto = 'srv_' + (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+  PropertiesService.getScriptProperties().setProperty('CONECTOR_SECRETO', secreto);
+  Db.tx(function (tx) { tx.append('Auditoria', { fecha: new Date(), email: Auth.email(), tabla: 'Conector', registroId: 'SECRETO', accion: 'RENOVAR', campo: '', antes: '', despues: '' }); });
+  return { secreto: secreto };
+}
+
+// ============================================================ CONECTOR: punto de entrada
+/** Comparación en tiempo constante (evita adivinar el secreto por tiempos de respuesta). */
+function iguales_(a, b) {
+  a = String(a || ''); b = String(b || '');
+  if (a.length !== b.length) return false;
+  let r = 0;
+  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+
+/**
+ * Llamado por el servidor conector (segunda implementación de la web app,
+ * con acceso "Cualquier persona"). Cuerpo JSON: { secreto, llave, accion, payload }.
+ */
+function doPost(e) {
+  let cuerpo = {};
+  try { cuerpo = JSON.parse(e && e.postData ? e.postData.contents : '{}'); } catch (err) { cuerpo = {}; }
+  const r = conectorEjecutar_(cuerpo);
+  return ContentService.createTextOutput(JSON.stringify(r)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function conectorEjecutar_(b) {
+  try {
+    Auth._reset(); Db._reset(); _ultimosSnapshots = null;
+    if (!ajuste_('conector.activo')) throw new Error('El conector de Claude está desactivado en la app.');
+    const secreto = PropertiesService.getScriptProperties().getProperty('CONECTOR_SECRETO');
+    if (!secreto || !iguales_(b.secreto, secreto)) throw new Error('Servidor conector no autorizado.');
+    const llave = String(b.llave || '');
+    if (!/^spk_[0-9a-f]{64}$/.test(llave)) throw new Error('Llave inválida. Genera una nueva en la app: botón "Claude".');
+    const h = hashLlave_(llave);
+    const k = Db.all('LlavesConector').filter(function (x) { return x.hash === h; })[0];
+    if (!k || !k.activo) throw new Error('Esta llave fue revocada o no existe. Genera una nueva en la app: botón "Claude".');
+    if (k.vence < hoy_()) throw new Error('Tu llave venció el ' + fechaTxt_(k.vence) + '. Genera una nueva en la app: botón "Claude".');
+    Auth._comoUsuario(k.email);
+    if (!Auth.user()) throw new Error('Tu usuario está inactivo en la app.');
+    const fn = ACCIONES_CONECTOR[b.accion];
+    if (!fn) throw new Error('Acción no disponible desde Claude: ' + b.accion);
+    const data = fn(b.payload || {});
+    try { Db.tx(function (tx) { tx.update('LlavesConector', k.id, { ultimoUso: new Date(), usos: (Number(k.usos) || 0) + 1 }); }); } catch (err) { /* no bloquea */ }
+    return JSON.parse(JSON.stringify({ ok: true, data: data === undefined ? null : data }));
+  } catch (e) {
+    console.error('conector', b && b.accion, e && e.stack ? e.stack : e);
+    return { ok: false, error: (e && e.message) ? e.message : String(e) };
+  }
+}
+
+// ============================================================ CONECTOR: acciones (respuestas compactas)
+function normal_(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim(); }
+
+/** Busca un proyecto visible por id o por parte del nombre. */
+function resolverProyecto_(ref) {
+  const r = normal_(ref);
+  if (!r) throw new Error('Indica el proyecto (nombre o código).');
+  const vis = proyectosVisibles_().filter(function (p) { return p.estado !== 'Archivado'; });
+  const exacto = vis.filter(function (p) { return normal_(p.id) === r || normal_(p.nombre) === r; })[0];
+  if (exacto) return exacto;
+  const varios = vis.filter(function (p) { return normal_(p.nombre).indexOf(r) >= 0; });
+  if (varios.length === 1) return varios[0];
+  if (!varios.length) throw new Error('No encontré un proyecto "' + ref + '" entre los tuyos. Tus proyectos: ' + vis.map(function (p) { return p.nombre + ' (' + p.id + ')'; }).join(', ') + '.');
+  throw new Error('Hay varios proyectos que coinciden con "' + ref + '": ' + varios.map(function (p) { return p.nombre + ' (' + p.id + ')'; }).join(', ') + '. Indica cuál.');
+}
+
+function resolverHistoria_(p, ref) {
+  const r = normal_(ref);
+  const hs = historiasProyecto_(p.id);
+  const exacta = hs.filter(function (h) { return normal_(h.id) === r || (h.codigo && normal_(h.codigo) === r) || normal_(h.titulo) === r; })[0];
+  if (exacta) return exacta;
+  const varias = hs.filter(function (h) { return normal_(h.titulo).indexOf(r) >= 0; });
+  if (varias.length === 1) return varias[0];
+  if (!varias.length) throw new Error('No encontré la historia "' + ref + '" en ' + p.nombre + '.');
+  throw new Error('Varias historias coinciden con "' + ref + '": ' + varias.slice(0, 8).map(function (h) { return (h.codigo || h.id) + ' ' + h.titulo; }).join('; ') + '.');
+}
+
+function resolverActividad_(p, ref) {
+  const r = normal_(ref);
+  const acts = actividadesProyecto_(p.id);
+  const exacta = acts.filter(function (a) { return normal_(a.id) === r || normal_(a.codigoEdt) === r || normal_(a.nombre) === r; })[0];
+  if (exacta) return exacta;
+  const varias = acts.filter(function (a) { return normal_(a.nombre).indexOf(r) >= 0; });
+  if (varias.length === 1) return varias[0];
+  if (!varias.length) throw new Error('No encontré la actividad "' + ref + '" en ' + p.nombre + '.');
+  throw new Error('Varias actividades coinciden con "' + ref + '": ' + varias.slice(0, 8).map(function (a) { return a.codigoEdt + ' ' + a.nombre; }).join('; ') + '.');
+}
+
+function resolverMotivo_(ref) {
+  if (!ref) return '';
+  const r = normal_(ref);
+  const ms = Db.all('Motivos').filter(function (m) { return m.activo; });
+  const m = ms.filter(function (x) { return normal_(x.id) === r || normal_(x.codigo) === r; })[0] || ms.filter(function (x) { return normal_(x.motivo).indexOf(r) >= 0; })[0];
+  if (!m) throw new Error('Motivo no reconocido. Opciones: ' + ms.map(function (x) { return x.motivo; }).join('; ') + '.');
+  return m.id;
+}
+
+function listaMotivos_() { return Db.all('Motivos').filter(function (m) { return m.activo; }).map(function (m) { return m.motivo; }); }
+
+const ACCIONES_CONECTOR = {
+  quienSoy: function () {
+    const u = Auth.user();
+    return { nombre: u.nombre, email: u.email, administrador: Auth.isAdmin(), fecha: hoy_(),
+      proyectos: proyectosVisibles_().filter(function (p) { return p.estado === 'Activo'; }).length };
+  },
+
+  misPendientes: function () {
+    const p = apiMisPendientes_();
+    return {
+      dailyPorRegistrar: p.scrum.daily.map(function (x) { return x.proyecto + ' (' + x.sprint + ')'; }),
+      historiasVencidas: p.scrum.historias.map(function (h) { return h.proyecto + ': ' + h.titulo + ' (' + h.estado + ', comprometida ' + fechaTxt_(h.fechaFinPlan) + ')'; }),
+      actividadesPorReportar: p.actividades.map(function (a) { return a.proyecto + ': ' + a.codigoEdt + ' ' + a.nombre + ' (va ' + a.avance + '%, debería ' + Math.round(a.esperado * 100) + '%)'; }),
+      acuerdos: p.scrum.acuerdos.map(function (a) { return a.proyecto + ': ' + a.descripcion + (a.fechaLimite ? ' (hasta ' + fechaTxt_(a.fechaLimite) + (a.vencido ? ', vencido' : '') + ')' : ''); }),
+      aprobaciones: p.aprobaciones.map(function (a) { return a.proyecto + ': línea base v' + a.version + ' (' + a.justificacion + ')'; }),
+      incidencias: p.incidencias.map(function (i) { return i.proyecto + ': ' + i.titulo + ' (prioridad ' + i.prioridad + ')'; }),
+      historiasPorAprobar: p.scrum.borradores.map(function (b) { return b.proyecto + ': ' + b.cantidad; })
+    };
+  },
+
+  listarProyectos: function () {
+    return apiListProyectos_({}).map(function (r) {
+      return { id: r.id, nombre: r.nombre, tipo: r.tipo === 'SCRUM' ? 'Scrum' : 'Tradicional', area: r.area, estado: r.estado, miRol: r.miRol,
+        avanceReal: r.indicadores ? pctTxt_(r.indicadores.realPct) : 'sin línea base', avancePlan: r.indicadores ? pctTxt_(r.indicadores.planPct) : '',
+        semaforo: r.indicadores ? r.indicadores.semaforo : '', fin: fechaTxt_(r.fechaFinPlan) };
+    });
+  },
+
+  resumenProyecto: function (q) {
+    const p = resolverProyecto_(q.proyecto);
+    Auth.requireView(p.id);
+    return { texto: contextoProyecto_(p) };
+  },
+
+  verBacklog: function (q) {
+    const p = resolverProyecto_(q.proyecto);
+    if (p.tipo !== 'SCRUM') throw new Error(p.nombre + ' es un proyecto tradicional: usa verCronograma.');
+    const b = apiGetBacklog_({ proyectoId: p.id });
+    const f = q.filtro || 'pendientes';
+    return b.historias.filter(function (h) {
+      if (f === 'sin_sprint') return !h.sprintId && h.estado !== ESTADO_HECHO;
+      if (f === 'por_aprobar') return !h.aprobada;
+      if (f === 'todas') return true;
+      return h.estado !== ESTADO_HECHO;
+    }).slice(0, 120).map(function (h) {
+      return { codigo: h.codigo || h.id, titulo: h.titulo, puntos: h.puntos === '' ? 'sin estimar' : h.puntos, preparacion: h.dor, etapa: h.estado,
+        sprint: h.sprint || 'backlog', prioridad: h.prioridad, responsable: h.responsable || '', epica: h.epica };
+    });
+  },
+
+  verHistoria: function (q) {
+    const p = resolverProyecto_(q.proyecto);
+    Auth.requireView(p.id);
+    const h = resolverHistoria_(p, q.historia);
+    const b = apiGetBacklog_({ proyectoId: p.id }).historias.filter(function (x) { return x.id === h.id; })[0];
+    return { codigo: h.codigo || h.id, titulo: h.titulo, como: h.como, quiero: h.quiero, para: h.para, criterios: h.criterios, puntos: h.puntos, prioridad: h.prioridad,
+      etapa: h.estado, sprint: b.sprint || 'backlog', fechaComprometida: fechaTxt_(h.fechaFinPlan), responsable: b.responsable, preparacion: b.dor,
+      vecesArrastrada: h.vecesArrastrada || 0, observacion: h.observacion, tareas: b.tareas.map(function (t) { return (t.hecha ? '[x] ' : '[ ] ') + t.descripcion; }) };
+  },
+
+  verTablero: function (q) {
+    const p = resolverProyecto_(q.proyecto);
+    if (p.tipo !== 'SCRUM') throw new Error(p.nombre + ' es un proyecto tradicional: usa verCronograma.');
+    const t = apiGetTablero_({ proyectoId: p.id });
+    if (!t.sprint) return { mensaje: 'El proyecto aún no tiene sprints.' };
+    return { sprint: t.sprint.nombre, estado: t.sprint.estado, objetivo: t.sprint.objetivo, fin: fechaTxt_(t.sprint.fechaFin), diasRestantes: t.sprint.diasRestantes,
+      columnas: t.columnas.map(function (c) {
+        return { etapa: c.estado, puntos: c.puntos, historias: c.historias.map(function (h) {
+          return (h.codigo ? h.codigo + ' ' : '') + h.titulo + ' · ' + (h.puntos === '' ? '?' : h.puntos) + ' pts' + (h.responsable ? ' · ' + h.responsable : '') +
+            (h.vencida ? ' · VENCIDA' : '') + (h.diasEnEstado && c.estado === 'En Progreso' ? ' · ' + h.diasEnEstado + ' días en la etapa' : '') + (h.impedimento && c.estado !== ESTADO_HECHO ? ' · impedimento: ' + h.impedimento : '');
+        }) };
+      }) };
+  },
+
+  verDaily: function (q) {
+    const p = resolverProyecto_(q.proyecto);
+    if (p.tipo !== 'SCRUM') throw new Error('El daily es solo para proyectos Scrum.');
+    const d = apiGetDaily_({ proyectoId: p.id, fecha: q.fecha || '' });
+    if (!d.sprint) return { mensaje: 'Todavía no hay un sprint iniciado.' };
+    const dia = q.fecha || d.hoy;
+    return { sprint: d.sprint.nombre, fecha: fechaTxt_(dia), cumplimientoSprint: pctTxt_(d.cumplimiento),
+      reunionRealizada: (d.reuniones.filter(function (r) { return r.fecha === dia; })[0] || {}).realizado,
+      registros: d.historial.map(function (r) { return r.usuario + ': hizo "' + r.hice + '", hará "' + r.hare + '"' + (r.tieneImpedimento ? ', impedimento: ' + r.impedimento : '') + (r.tardio ? ' (tardío)' : ''); }),
+      faltan: d.filas.filter(function (f) { const c = f.celdas.filter(function (x) { return x.fecha === dia; })[0]; return c && (c.estado === 'falta' || c.estado === 'pendiente'); }).map(function (f) { return f.nombre; }),
+      impedimentosAbiertos: d.impedimentos.map(function (i) { return i.usuario + ' (' + fechaTxt_(i.fecha) + '): ' + i.impedimento; }) };
+  },
+
+  verCronograma: function (q) {
+    const p = resolverProyecto_(q.proyecto);
+    if (p.tipo !== 'TRADICIONAL') throw new Error(p.nombre + ' es un proyecto Scrum: usa verTablero o verBacklog.');
+    const c = apiGetCronograma_({ proyectoId: p.id });
+    const fases = {};
+    c.fases.forEach(function (f) { fases[f.id] = f.codigoEdt + ' ' + f.nombre; });
+    return c.actividades.filter(function (a) { return q.soloAbiertas === false || (a.estado !== 'Finalizada' && a.estado !== 'Suspendida'); }).slice(0, 150).map(function (a) {
+      return { codigo: a.codigoEdt, actividad: a.nombre, fase: fases[a.faseId], responsable: a.responsable || nombreUsuario_(a.responsableEmail), inicio: fechaTxt_(a.fechaInicioPlan),
+        fin: fechaTxt_(a.fechaFinPlan), avance: (Number(a.avanceReal) || 0) + '%', estado: a.estado };
+    });
+  },
+
+  verEventos: function (q) {
+    const p = resolverProyecto_(q.proyecto);
+    if (p.tipo !== 'SCRUM') throw new Error('Los eventos Scrum son solo para proyectos Scrum.');
+    const l = apiListEventos_({ proyectoId: p.id });
+    return {
+      acuerdosPendientes: l.pendientes.map(function (a) { return a.descripcion + ' (' + a.responsable + (a.fechaLimite ? ', hasta ' + fechaTxt_(a.fechaLimite) : '') + (a.vencido ? ', VENCIDO' : '') + ')'; }),
+      ultimosEventos: l.eventos.slice(0, 6).map(function (e) {
+        return { tipo: e.tipoNombre, fecha: fechaTxt_(e.fecha), sprints: e.sprints.join(', '), salioBien: e.bien, aMejorar: e.mejorar, acta: e.acta,
+          acuerdos: e.acuerdos.map(function (a) { return a.descripcion + ' (' + a.responsable + ', ' + a.estado + ')'; }) };
+      })
+    };
+  },
+
+  registrarDaily: function (q) {
+    const p = resolverProyecto_(q.proyecto);
+    const imp = txt_(q.impedimento, 1000);
+    apiRegistrarDaily_({ proyectoId: p.id, fecha: q.fecha || '', hice: q.hice, hare: q.hare, tieneImpedimento: !!imp, impedimento: imp, motivoId: q.motivo ? resolverMotivo_(q.motivo) : '' });
+    return { mensaje: 'Daily registrado en ' + p.nombre + (imp ? ' con el impedimento: ' + imp : '') + '.' };
+  },
+
+  moverHistoria: function (q) {
+    const p = resolverProyecto_(q.proyecto);
+    const h = resolverHistoria_(p, q.historia);
+    const destino = ESTADOS_HISTORIA.filter(function (e) { return normal_(e) === normal_(q.etapa); })[0];
+    if (!destino) throw new Error('Etapa inválida. Opciones: ' + ESTADOS_HISTORIA.join(', ') + '.');
+    const r = apiMoverHistoria_({ id: h.id, a: destino, comentario: q.comentario || '', motivoId: q.motivo ? resolverMotivo_(q.motivo) : '' });
+    if (r && r.requiereMotivo) return { requiereMotivo: true, mensaje: r.mensaje + ' Vuelve a pedirlo indicando el motivo.', motivosPosibles: listaMotivos_() };
+    return { mensaje: '"' + h.titulo + '" pasó a ' + destino + '.' };
+  },
+
+  crearHistoria: function (q) {
+    const p = resolverProyecto_(q.proyecto);
+    const r = apiSaveHistoria_({ proyectoId: p.id, titulo: q.titulo, como: q.como, quiero: q.quiero, para: q.para, criterios: q.criterios,
+      puntos: q.puntos == null ? '' : q.puntos, prioridad: q.prioridad || 'Should', codigo: q.codigo || '' });
+    return { mensaje: 'Historia creada en ' + p.nombre + (r.historia.aprobada ? '.' : ' como borrador: el Product Owner debe aprobarla.'), id: r.historia.id, advertencias: r.advertencias };
+  },
+
+  reportarAvance: function (q) {
+    const p = resolverProyecto_(q.proyecto);
+    if (p.tipo !== 'TRADICIONAL') throw new Error('El reporte de avance por porcentaje es para proyectos tradicionales. En Scrum, mueve la historia de etapa.');
+    const a = resolverActividad_(p, q.actividad);
+    const r = apiReportarAvance_({ actividadId: a.id, avancePct: q.avancePct, comentario: q.comentario || '', motivoId: q.motivo ? resolverMotivo_(q.motivo) : '' });
+    if (r && r.requiereMotivo) return { requiereMotivo: true, mensaje: (r.mensaje || 'La actividad va atrasada: indica el motivo del desfase.') + ' Vuelve a pedirlo indicando el motivo.', motivosPosibles: listaMotivos_() };
+    return { mensaje: a.codigoEdt + ' ' + a.nombre + ': avance registrado en ' + q.avancePct + '%.' };
+  }
+};

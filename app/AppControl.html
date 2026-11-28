@@ -1,0 +1,324 @@
+<script>
+/* =====================================================================
+ *  Módulos opcionales: riesgos, incidencias, costos, cierre y lecciones
+ *  (sirven a proyectos Tradicionales y Scrum)
+ * ===================================================================== */
+(function () {
+  'use strict';
+  const A = window.App, U = A.ui, esc = U.esc, f = U.fmtFecha;
+  const COLOR = { pv: '#257de0', ac: '#f47230', ev: '#00b894' };
+  const NIVEL = { Alto: ['#fee2e2', '#991b1b'], Medio: ['#fef3c7', '#92400e'], Bajo: ['#dcfce7', '#166534'] };
+  const NIVEL_TXT = ['', 'Baja', 'Media', 'Alta'];
+
+  function recargar(pid, tab) { A.go('proyecto', { id: pid, tab: tab }); }
+  function registrar(tab, fn) { A.tabs['TRADICIONAL.' + tab] = fn; A.tabs['SCRUM.' + tab] = fn; }
+  function tag(texto, nivel) {
+    const c = NIVEL[nivel] || ['#eef2f7', '#64748b'];
+    return '<span class="tag" style="background:' + c[0] + ';color:' + c[1] + '">' + esc(texto) + '</span>';
+  }
+  function dec2(n) { return Number(n).toFixed(2).replace('.', ','); }
+  function nivelDe(p, i) { const n = p * i; return n >= 6 ? 'Alto' : n >= 3 ? 'Medio' : 'Bajo'; }
+  function miles(n, dec) { return (Number(n) || 0).toLocaleString('es-BO', { minimumFractionDigits: dec || 0, maximumFractionDigits: dec || 0 }); }
+  function miembrosOpts(d) { return d.miembros.map(function (m) { return { v: m.email, t: m.nombre || m.email }; }); }
+
+  /** Matriz 3×3 de probabilidad × impacto con la cantidad de riesgos en cada celda. */
+  A.matrizRiesgos = function (riesgos) {
+    const cuenta = {};
+    riesgos.forEach(function (r) { const k = r.probabilidad + '-' + r.impacto; cuenta[k] = (cuenta[k] || 0) + 1; });
+    let html = '<div style="display:grid;grid-template-columns:90px repeat(3,minmax(60px,110px));gap:4px;align-items:center;font-size:12px">' +
+      '<div></div><div class="muted" style="grid-column:span 3;text-align:center">Impacto →</div>';
+    [3, 2, 1].forEach(function (p) {
+      html += '<div class="muted" style="text-align:right;padding-right:6px">Prob. ' + NIVEL_TXT[p].toLowerCase() + '</div>';
+      [1, 2, 3].forEach(function (i) {
+        const c = NIVEL[nivelDe(p, i)], n = cuenta[p + '-' + i] || 0;
+        html += '<div title="Probabilidad ' + NIVEL_TXT[p].toLowerCase() + ', impacto ' + NIVEL_TXT[i].toLowerCase() + ': ' + n + ' riesgo(s)" ' +
+          'style="height:40px;border-radius:6px;display:grid;place-items:center;font-weight:700;background:' + c[0] + ';color:' + c[1] + ';opacity:' + (n ? 1 : .45) + '">' + (n || '') + '</div>';
+      });
+    });
+    html += '<div></div>' + [1, 2, 3].map(function (i) { return '<div class="muted" style="text-align:center">' + NIVEL_TXT[i] + '</div>'; }).join('') + '</div>';
+    return html;
+  };
+
+  // ============================================================ RIESGOS E INCIDENCIAS
+  registrar('control', function (body, det) {
+    const pid = det.proyecto.id;
+    const verResueltas = !!A.S.params.resueltas;
+    return Promise.all([A.api('listRiesgos', { proyectoId: pid }), A.api('listIncidencias', { proyectoId: pid }), A.api('listMotivos', {})]).then(function (res) {
+      const r = res[0], inc = res[1], motivos = res[2];
+      const abiertosR = r.riesgos.filter(function (x) { return x.estado === 'Abierto' || x.estado === 'En seguimiento'; });
+      const listaInc = inc.incidencias.filter(function (i) { return verResueltas || i.estado !== 'Resuelta'; });
+      const resueltas = inc.incidencias.length - inc.incidencias.filter(function (i) { return i.estado !== 'Resuelta'; }).length;
+
+      body.innerHTML =
+        // ---------- Riesgos (solo si el módulo está activo)
+        (r.activo ? '<div class="card" style="margin-bottom:16px"><div class="page-head" style="margin-bottom:12px"><div><h3>Riesgos' +
+            U.ayuda('Lo que podría pasar y afectaría al proyecto. Nivel = probabilidad × impacto. Si un riesgo ocurre, conviértelo en incidencia.') + '</h3>' +
+            '<div class="muted small">' + abiertosR.length + ' abierto(s)</div></div>' +
+            (r.puedeCrear ? '<button class="primary" id="btnRiesgo">+ Riesgo</button>' : '') + '</div>' +
+          (r.riesgos.length ? '<div class="grid" style="grid-template-columns:minmax(260px,360px) 1fr;align-items:start">' +
+            '<div>' + A.matrizRiesgos(abiertosR) + '</div>' +
+            '<div class="table-wrap"><table><tbody>' + r.riesgos.map(function (x) {
+              const cerrado = x.estado === 'Cerrado' || x.estado === 'Ocurrió';
+              return '<tr class="' + (x.editable ? 'click' : '') + '" data-r="' + esc(x.id) + '"' + (cerrado ? ' style="opacity:.55"' : '') + '>' +
+                '<td style="width:70px">' + tag(x.nivel, x.nivel) + '</td>' +
+                '<td><b>' + esc(x.titulo) + '</b><div class="small muted">' + esc(x.respuesta) + (x.responsable ? ' · ' + esc(x.responsable) : '') +
+                  (x.revisionVencida ? ' · <span style="color:var(--amarillo)">revisar (' + f(x.fechaRevision) + ')</span>' : '') + '</div></td>' +
+                '<td class="small" style="white-space:nowrap">' + esc(x.estado) + '</td>' +
+                '<td style="text-align:right">' + (!cerrado && r.puedeCrear ? '<button data-ocurrio="' + esc(x.id) + '" title="El riesgo se produjo: crear una incidencia">Ocurrió</button>' : '') + '</td></tr>';
+            }).join('') + '</tbody></table></div></div>'
+            : '<p class="muted">Sin riesgos registrados. Piensa en qué podría salir mal: proveedores, accesos, personas clave, datos.</p>') +
+          '</div>' : '') +
+        // ---------- Incidencias
+        '<div class="card"><div class="page-head" style="margin-bottom:12px"><div><h3>Incidencias' +
+            U.ayuda('Problemas que ya están ocurriendo y necesitan a alguien que los resuelva, con fecha límite.') + '</h3>' +
+            '<div class="muted small">' + (inc.incidencias.length - resueltas) + ' abierta(s)' + (resueltas ? ' · <a href="#" id="lnkRes">' + (verResueltas ? 'ocultar' : 'ver') + ' ' + resueltas + ' resuelta(s)</a>' : '') + '</div></div>' +
+            (inc.puedeCrear ? '<button class="primary" id="btnInc">+ Incidencia</button>' : '') + '</div>' +
+          (listaInc.length ? '<div class="table-wrap"><table><tbody>' + listaInc.map(function (i) {
+            return '<tr class="' + (i.editable ? 'click' : '') + '" data-i="' + esc(i.id) + '"' + (i.estado === 'Resuelta' ? ' style="opacity:.55"' : '') + '>' +
+              '<td style="width:70px">' + tag(i.prioridad, i.prioridad === 'Alta' ? 'Alto' : i.prioridad === 'Media' ? 'Medio' : 'Bajo') + '</td>' +
+              '<td><b>' + esc(i.titulo) + '</b><div class="small muted">' + (esc(i.responsable) || 'sin responsable') + (i.motivo ? ' · ' + esc(i.motivo) : '') + (i.item ? ' · ' + esc(i.item) : '') + '</div></td>' +
+              '<td class="small" style="white-space:nowrap">' + (i.fechaLimite ? (i.vencida ? '<span style="color:var(--rojo)">venció ' + f(i.fechaLimite) + '</span>' : 'hasta ' + f(i.fechaLimite)) : '') + '</td>' +
+              '<td class="small">' + esc(i.estado) + '</td></tr>';
+          }).join('') + '</tbody></table></div>' : '<p class="muted">' + (inc.incidencias.length ? 'No hay incidencias abiertas.' : 'Sin incidencias registradas.') + '</p>') +
+        '</div>';
+
+      const on = function (id, fn) { const b = document.getElementById(id); if (b) b.onclick = fn; };
+      on('btnRiesgo', function () { modalRiesgo(det, null); });
+      on('btnInc', function () { modalIncidencia(det, null, motivos); });
+      const lnk = document.getElementById('lnkRes');
+      if (lnk) lnk.onclick = function (e) { e.preventDefault(); A.go('proyecto', { id: pid, tab: 'control', resueltas: !verResueltas }); };
+      body.querySelectorAll('tr.click[data-r]').forEach(function (tr) {
+        tr.onclick = function (e) { if (e.target.closest('button')) return; modalRiesgo(det, r.riesgos.filter(function (x) { return x.id === tr.getAttribute('data-r'); })[0]); };
+      });
+      body.querySelectorAll('[data-ocurrio]').forEach(function (b) {
+        b.onclick = function () {
+          U.modal('¿El riesgo ocurrió?', '<p>Se marcará como "Ocurrió" y se abrirá una incidencia con el mismo responsable para darle seguimiento.</p>', {
+            okText: 'Crear incidencia', onOk: function () {
+              return A.api('materializarRiesgo', { id: b.getAttribute('data-ocurrio') }).then(function () { U.toast('Incidencia creada', 'ok'); recargar(pid, 'control'); });
+            } });
+        };
+      });
+      body.querySelectorAll('tr.click[data-i]').forEach(function (tr) {
+        tr.onclick = function () { modalIncidencia(det, inc.incidencias.filter(function (x) { return x.id === tr.getAttribute('data-i'); })[0], motivos); };
+      });
+    });
+  });
+
+  function nivelSelect(nombre, valor, titulo) {
+    return '<div><label>' + titulo + ' *</label><select name="' + nombre + '" required>' +
+      U.opciones([{ v: 1, t: 'Baja' }, { v: 2, t: 'Media' }, { v: 3, t: 'Alta' }], valor || '', !valor) + '</select></div>';
+  }
+
+  function modalRiesgo(det, r) {
+    const pid = det.proyecto.id;
+    U.modal(r ? 'Riesgo' : 'Nuevo riesgo',
+      '<div class="form">' +
+        '<div class="full"><label>¿Qué podría pasar? *</label><input type="text" name="titulo" maxlength="200" required placeholder="Por ejemplo: el proveedor no entrega las licencias a tiempo" value="' + esc(r && r.titulo) + '"></div>' +
+        nivelSelect('probabilidad', r && r.probabilidad, 'Probabilidad') + nivelSelect('impacto', r && r.impacto, 'Impacto') +
+        '<div><label>Responsable</label><select name="responsableEmail">' + U.opciones(miembrosOpts(det), r && r.responsableEmail, true) + '</select></div>' +
+        '<div><label>Respuesta' + U.ayuda('Mitigar: reducir la probabilidad o el impacto. Evitar: cambiar el plan. Transferir: pasarlo a un tercero. Aceptar: asumirlo.') + '</label>' +
+          '<select name="respuesta">' + U.opciones(['Mitigar', 'Evitar', 'Transferir', 'Aceptar'], r ? r.respuesta : 'Mitigar') + '</select></div>' +
+        '<div class="full"><label>Plan de respuesta</label><textarea name="plan" maxlength="1000" placeholder="Qué se hará y cuándo">' + esc(r && r.plan) + '</textarea></div>' +
+        '<div><label>Próxima revisión</label><input type="date" name="fechaRevision" value="' + esc(r && r.fechaRevision) + '"></div>' +
+        (r ? '<div><label>Estado</label><select name="estado">' + U.opciones(['Abierto', 'En seguimiento', 'Cerrado'].concat(r.estado === 'Ocurrió' ? ['Ocurrió'] : []), r.estado) + '</select></div>' : '') +
+      '</div>',
+      { onOk: function (root) {
+          const d = U.leerForm(root); d.proyectoId = pid;
+          if (r) { d.id = r.id; d.actualizado = r.actualizado; d.creado = r.creado; }
+          return A.api('saveRiesgo', d).then(function () { U.toast('Riesgo guardado', 'ok'); recargar(pid, 'control'); });
+        } });
+  }
+
+  function modalIncidencia(det, i, motivos) {
+    const pid = det.proyecto.id;
+    const m = U.modal(i ? 'Incidencia' : 'Nueva incidencia',
+      '<div class="form">' +
+        '<div class="full"><label>¿Qué está pasando? *</label><input type="text" name="titulo" maxlength="200" required value="' + esc(i && i.titulo) + '"></div>' +
+        '<div><label>Responsable</label><select name="responsableEmail">' + U.opciones(miembrosOpts(det), i && i.responsableEmail, true) + '</select></div>' +
+        '<div><label>Prioridad</label><select name="prioridad">' + U.opciones(['Alta', 'Media', 'Baja'], i ? i.prioridad : 'Media') + '</select></div>' +
+        '<div><label>Fecha límite</label><input type="date" name="fechaLimite" value="' + esc(i && i.fechaLimite) + '"' + (i ? '' : ' min="' + esc(A.S.boot.app.hoy) + '"') + '></div>' +
+        (i ? '<div><label>Estado</label><select name="estado">' + U.opciones(['Abierta', 'En curso', 'Resuelta'], i.estado) + '</select></div>' : '<div></div>') +
+        '<div class="full" id="boxRes" style="' + (i && i.estado === 'Resuelta' ? '' : 'display:none') + '"><label>¿Cómo se resolvió? *</label><textarea name="resolucion" maxlength="1000">' + esc(i && i.resolucion) + '</textarea></div>' +
+      '</div>' +
+      '<details class="seccion"><summary>Más detalle</summary><div class="cuerpo"><div class="form">' +
+        '<div class="full"><label>Descripción</label><textarea name="descripcion" maxlength="1000">' + esc(i && i.descripcion) + '</textarea></div>' +
+        '<div class="full"><label>Causa (motivo de desfase)</label><select name="motivoId">' + U.opciones(motivos.map(function (x) { return { v: x.id, t: x.motivo }; }), i && i.motivoId, true) + '</select></div>' +
+      '</div></div></details>',
+      { onOk: function (root) {
+          const d = U.leerForm(root); d.proyectoId = pid;
+          if (i) { d.id = i.id; d.actualizado = i.actualizado; d.creado = i.creado; d.itemId = i.itemId; }
+          if (d.estado === 'Resuelta' && d.resolucion.length < 5) { U.toast('Describe cómo se resolvió.', 'error'); return false; }
+          return A.api('saveIncidencia', d).then(function () { U.toast('Incidencia guardada', 'ok'); recargar(pid, 'control'); });
+        } });
+    const est = m.querySelector('[name=estado]');
+    if (est) est.onchange = function () { m.querySelector('#boxRes').style.display = est.value === 'Resuelta' ? '' : 'none'; };
+  }
+
+  // ============================================================ COSTOS
+  let chartCostos = null;
+  registrar('costos', function (body, det) {
+    const pid = det.proyecto.id;
+    return A.api('getCostos', { proyectoId: pid }).then(function (c) {
+      if (!c.activo) { body.innerHTML = '<div class="card empty"><h3>Costos no activado</h3><p>Actívalo en Configuración → Módulos opcionales.</p></div>'; return; }
+      const e = c.evm, mon = c.moneda;
+      let resumen = '';
+      if (e.sinLineaBase) resumen = '<div class="diag info"><h2>Todavía no se mide el costo</h2><div>Congela la línea base para fijar el presupuesto de cada actividad.</div></div>';
+      else if (e.sinPresupuesto) resumen = '<div class="diag info"><h2>Falta el presupuesto</h2><div>Asigna presupuesto a las actividades (o un presupuesto total en Configuración) y congela una nueva versión de la línea base.</div></div>';
+      else {
+        const sobre = e.cpi != null && e.cpi < 0.95, bajo = e.cpi != null && e.cpi > 1.05;
+        resumen = '<div class="diag ' + (e.cpi == null ? 'info' : sobre ? (e.cpi < 0.85 ? 'rojo' : 'amarillo') : 'verde') + '"><h2>' +
+          (e.cpi == null ? 'Aún no hay gastos registrados.' : sobre ? 'Se gasta más de lo que se avanza: por cada ' + mon + ' 1 gastado se obtiene ' + mon + ' ' + dec2(e.cpi) + ' de trabajo.'
+            : bajo ? 'Se gasta menos de lo previsto para el trabajo hecho.' : 'El gasto va acorde al avance.') + '</h2>' +
+          '<div>Costo estimado al terminar: <b>' + mon + ' ' + miles(e.eac) + '</b> frente a un presupuesto de ' + mon + ' ' + miles(e.bac) +
+          (e.vac < 0 ? ' (<span style="color:var(--rojo)">' + mon + ' ' + miles(-e.vac) + ' más</span>).' : '.') + '</div></div>';
+      }
+      body.innerHTML = resumen +
+        (!e.sinLineaBase && !e.sinPresupuesto ? '<div class="kpis">' +
+          kpi('Presupuesto', mon + ' ' + miles(e.bac), 'aprobado en la línea base') +
+          kpi('Gastado', mon + ' ' + miles(e.ac), 'valor del trabajo hecho: ' + miles(e.ev)) +
+          kpi('Índice de costo' + '', e.cpi == null ? '—' : dec2(e.cpi), '1,00 = gasto acorde al avance') +
+          kpi('Estimado al terminar', mon + ' ' + miles(e.eac), (e.vac < 0 ? 'desvío ' : 'margen ') + mon + ' ' + miles(Math.abs(e.vac))) + '</div>' +
+          '<div class="card"><div class="page-head" style="margin-bottom:6px"><h3>Curva de costos' + U.ayuda('Planificado: lo que debería haberse gastado según el plan. Valor ganado: cuánto vale el trabajo hecho. Gastado: lo que realmente se pagó.') + '</h3>' +
+            '<div class="legend small">' + ley(COLOR.pv, 'Planificado') + ley(COLOR.ev, 'Valor ganado') + ley(COLOR.ac, 'Gastado') + '</div></div>' +
+            '<div style="position:relative;height:280px"><canvas id="cvCostos" role="img" aria-label="Curva de costos planificado, valor ganado y gastado"></canvas></div></div>' : '') +
+        '<div class="card" style="margin-top:16px"><div class="page-head" style="margin-bottom:10px"><div><h3>Gastos</h3><div class="muted small">' + c.gastos.length + ' registro(s)</div></div>' +
+          (c.puedeEditar ? '<button class="primary" id="btnGasto">+ Gasto</button>' : '') + '</div>' +
+          (c.gastos.length ? '<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Descripción</th><th>Actividad</th><th style="text-align:right">Monto</th>' + (c.puedeEditar ? '<th></th>' : '') + '</tr></thead><tbody>' +
+            c.gastos.map(function (g) {
+              return '<tr><td>' + f(g.fecha) + '</td><td>' + esc(g.descripcion) + (g.comprobante ? '<div class="small muted">Comprobante ' + esc(g.comprobante) + '</div>' : '') + '</td>' +
+                '<td class="small">' + esc(g.actividad) + '</td><td style="text-align:right">' + mon + ' ' + miles(g.monto, 2) + '</td>' +
+                (c.puedeEditar ? '<td style="text-align:right"><button class="link danger" data-delg="' + esc(g.id) + '" aria-label="Eliminar gasto">✕</button></td>' : '') + '</tr>';
+            }).join('') + '</tbody></table></div>' : '<p class="muted">Sin gastos registrados.</p>') +
+        '</div>';
+      if (!e.sinLineaBase && !e.sinPresupuesto) dibujarCostos(e);
+      const bg = document.getElementById('btnGasto');
+      if (bg) bg.onclick = function () { modalGasto(pid, det); };
+      body.querySelectorAll('[data-delg]').forEach(function (b) {
+        b.onclick = function () {
+          U.modal('Eliminar gasto', '<p>¿Eliminar este gasto? Queda registrado en la auditoría.</p>', {
+            okText: 'Eliminar', onOk: function () { return A.api('deleteGasto', { id: b.getAttribute('data-delg') }).then(function () { recargar(pid, 'costos'); }); } });
+        };
+      });
+    });
+  });
+
+  function kpi(t, v, sub) {
+    return '<div class="kpi"><div class="muted small">' + esc(t) + '</div><div class="kpi-v">' + esc(v) + '</div><div class="muted small">' + esc(sub) + '</div></div>';
+  }
+  function ley(color, texto) {
+    return '<span style="display:inline-flex;align-items:center;gap:6px;margin-left:14px"><i style="width:18px;height:0;border-top:2px solid ' + color + ';display:inline-block"></i>' + esc(texto) + '</span>';
+  }
+
+  function modalGasto(pid, det) {
+    A.api('getCronograma', { proyectoId: pid }).then(function (cr) {
+      U.modal('Registrar gasto',
+        '<div class="form">' +
+          '<div class="full"><label>Descripción *</label><input type="text" name="descripcion" maxlength="300" required placeholder="Por ejemplo: consultoría semana 1"></div>' +
+          '<div><label>Monto (' + esc(det.proyecto.moneda || 'Bs') + ') *</label><input type="number" name="monto" min="0.01" step="0.01" required></div>' +
+          '<div><label>Fecha *</label><input type="date" name="fecha" required value="' + esc(A.S.boot.app.hoy) + '" max="' + esc(A.S.boot.app.hoy) + '"></div>' +
+          '<div><label>Actividad (opcional)</label><select name="actividadId">' + U.opciones(cr.actividades.map(function (a) { return { v: a.id, t: a.codigoEdt + ' ' + a.nombre }; }), '', true) + '</select></div>' +
+          '<div><label>N.º de comprobante</label><input type="text" name="comprobante" maxlength="60"></div>' +
+        '</div>',
+        { onOk: function (root) {
+            const d = U.leerForm(root); d.proyectoId = pid;
+            return A.api('saveGasto', d).then(function () { U.toast('Gasto registrado', 'ok'); recargar(pid, 'costos'); });
+          } });
+    }).catch(U.err);
+  }
+
+  function dibujarCostos(e) {
+    const cv = document.getElementById('cvCostos');
+    if (!cv || !window.Chart) return;
+    if (chartCostos) { chartCostos.destroy(); chartCostos = null; }
+    const labels = e.serie.map(function (x) { return x.fecha; });
+    const linea = function (label, color, key) {
+      return { label: label, data: e.serie.map(function (x) { return x[key]; }), borderColor: color, backgroundColor: color, borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, tension: 0 };
+    };
+    chartCostos = new Chart(cv, {
+      type: 'line', data: { labels: labels, datasets: [linea('Planificado', COLOR.pv, 'pv'), linea('Valor ganado', COLOR.ev, 'ev'), linea('Gastado', COLOR.ac, 'ac')] },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: '#64748b', maxRotation: 0, autoSkip: true, maxTicksLimit: 10, callback: function (v) { return f(labels[v]).substring(0, 5); } } },
+          y: { min: 0, grid: { color: '#eef2f7' }, border: { display: false }, ticks: { color: '#64748b', callback: function (v) { return miles(v); } } }
+        },
+        plugins: { legend: { display: false }, tooltip: { backgroundColor: '#1e293b', padding: 10, boxWidth: 8, boxHeight: 8,
+          callbacks: { title: function (it) { return f(labels[it[0].dataIndex]); }, label: function (c) { return ' ' + c.dataset.label + ': ' + (c.parsed.y == null ? '—' : miles(c.parsed.y)); } } } }
+      }
+    });
+  }
+
+  // ============================================================ CIERRE Y LECCIONES
+  registrar('cierre', function (body, det) {
+    const pid = det.proyecto.id;
+    return A.api('getCierre', { proyectoId: pid }).then(function (c) {
+      const m = c.metricas, pe = c.pendientes;
+      const fmtPct = function (x) { return x == null ? '—' : Math.round(x * 100) + '%'; };
+      let bloque;
+      if (c.estado === 'Cerrado' && c.cierre) {
+        const k = c.cierre;
+        bloque = '<div class="card"><div class="page-head" style="margin-bottom:8px"><div><h3>Proyecto cerrado · ' + esc(k.resultado) + '</h3>' +
+          '<div class="small muted">' + f(k.fecha) + (k.entregablesAceptados ? ' · entregables aceptados' + (k.aceptadoPor ? ' por ' + esc(k.aceptadoPor) : '') : ' · entregables sin aceptación formal') + '</div></div>' +
+          (c.puedeReabrir ? '<button id="btnReabrir">Reabrir</button>' : '') + '</div>' +
+          '<p style="margin:0 0 12px">' + esc(k.resumen) + '</p>' +
+          '<div class="kpis" style="margin:0">' + kpi('Avance final', fmtPct(k.avanceFinal), '') + kpi('Índice de avance', k.spiFinal == null ? '—' : dec2(k.spiFinal), '') +
+            kpi('Índice de costo', k.cpiFinal == null ? '—' : dec2(k.cpiFinal), '') + kpi('Cambios aprobados', String(k.cambiosAprobados || 0), '') + '</div></div>';
+      } else {
+        const avisos = [];
+        if (pe.actividades) avisos.push(pe.actividades + ' actividad(es) sin terminar');
+        if (pe.incidencias) avisos.push(pe.incidencias + ' incidencia(s) abierta(s)');
+        if (pe.riesgos) avisos.push(pe.riesgos + ' riesgo(s) abierto(s)');
+        if (pe.cambios) avisos.push('un cambio de línea base pendiente');
+        bloque = '<div class="card"><div class="page-head" style="margin-bottom:8px"><div><h3>Cierre del proyecto' +
+            U.ayuda('Registra el resultado, la aceptación de los entregables y los indicadores finales. El proyecto queda en solo lectura.') + '</h3>' +
+            '<div class="small muted">' + (avisos.length ? 'Antes de cerrar revisa: ' + esc(avisos.join(' · ')) : 'Todo listo para cerrar cuando el proyecto termine.') + '</div></div>' +
+            (c.puedeCerrar ? '<button class="primary" id="btnCerrar">Cerrar proyecto</button>' : '') + '</div></div>';
+      }
+      body.innerHTML = bloque +
+        '<div class="card" style="margin-top:16px"><div class="page-head" style="margin-bottom:10px"><div><h3>Lecciones aprendidas' +
+          U.ayuda('Regístralas en cualquier momento, no solo al final. Se pueden buscar desde "Lecciones" en la barra superior para usarlas en otros proyectos.') + '</h3>' +
+          '<div class="small muted">' + c.lecciones.length + ' registrada(s)</div></div>' +
+          (c.esMiembro ? '<button id="btnLec">+ Lección</button>' : '') + '</div>' +
+          (c.lecciones.length ? c.lecciones.map(function (l) {
+            return '<div style="padding:8px 0;border-bottom:1px solid #f1f5f9">' + tag(l.tipo, l.tipo === 'Funcionó bien' ? 'Bajo' : 'Medio') + ' ' + esc(l.descripcion) +
+              (l.recomendacion ? '<div class="small" style="margin-top:2px"><b>Recomendación:</b> ' + esc(l.recomendacion) + '</div>' : '') +
+              '<div class="small muted">' + esc(l.usuario) + ' · ' + f(l.creado) + (l.categoria ? ' · ' + esc(l.categoria) : '') + '</div></div>';
+          }).join('') : '<p class="muted">Aún no hay lecciones. ¿Qué funcionó bien? ¿Qué harían distinto la próxima vez?</p>') +
+        '</div>';
+
+      const on = function (id, fn) { const b = document.getElementById(id); if (b) b.onclick = fn; };
+      on('btnLec', function () {
+        U.modal('Nueva lección aprendida',
+          '<div class="form"><div><label>Tipo</label><select name="tipo">' + U.opciones(['A mejorar', 'Funcionó bien'], 'A mejorar') + '</select></div>' +
+          '<div><label>Categoría</label><input type="text" name="categoria" maxlength="60" placeholder="Accesos, proveedores, datos…"></div>' +
+          '<div class="full"><label>¿Qué pasó? *</label><textarea name="descripcion" required maxlength="1000"></textarea></div>' +
+          '<div class="full"><label>Recomendación para próximos proyectos</label><textarea name="recomendacion" maxlength="1000"></textarea></div></div>',
+          { onOk: function (root) {
+              const d = U.leerForm(root); d.proyectoId = pid;
+              return A.api('saveLeccion', d).then(function () { U.toast('Lección registrada', 'ok'); recargar(pid, 'cierre'); });
+            } });
+      });
+      on('btnCerrar', function () {
+        U.modal('Cerrar proyecto',
+          '<div class="kpis" style="margin-bottom:12px">' + kpi('Avance final', fmtPct(m.avanceFinal), '') + kpi('Índice de avance', m.spiFinal == null ? '—' : dec2(m.spiFinal), '') +
+            kpi('Índice de costo', m.cpiFinal == null ? '—' : dec2(m.cpiFinal), '') + '</div>' +
+          '<div class="form"><div><label>Resultado *</label><select name="resultado" required>' + U.opciones(['Completado', 'Completado parcialmente', 'Cancelado'], pe.actividades ? '' : 'Completado', true) + '</select></div>' +
+          '<div><label>Aceptado por</label><input type="text" name="aceptadoPor" maxlength="150" placeholder="Cliente o área usuaria"></div>' +
+          '<div class="full"><label class="check"><input type="checkbox" name="entregablesAceptados"> Los entregables fueron aceptados formalmente</label></div>' +
+          '<div class="full"><label>Resumen del cierre *</label><textarea name="resumen" required minlength="15" placeholder="Qué se entregó, qué quedó pendiente y por qué"></textarea></div></div>' +
+          '<p class="hint">Después de cerrar, el proyecto queda en solo lectura.</p>',
+          { okText: 'Cerrar proyecto', onOk: function (root) {
+              const d = U.leerForm(root); d.proyectoId = pid;
+              return A.api('cerrarProyecto', d).then(function () { U.toast('Proyecto cerrado', 'ok'); recargar(pid, 'cierre'); });
+            } });
+      });
+      on('btnReabrir', function () {
+        U.modal('Reabrir proyecto', '<label>Motivo *</label><textarea name="motivo" required minlength="10"></textarea>', {
+          okText: 'Reabrir', onOk: function (root) {
+            return A.api('reabrirProyecto', { proyectoId: pid, motivo: U.leerForm(root).motivo }).then(function () { U.toast('Proyecto reabierto', 'ok'); recargar(pid, 'cierre'); });
+          } });
+      });
+    });
+  });
+})();
+</script>

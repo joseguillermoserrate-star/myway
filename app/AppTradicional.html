@@ -1,0 +1,571 @@
+<script>
+/* =====================================================================
+ *  Módulo Tradicional — cronograma, reporte de avance, línea base, dashboard
+ * ===================================================================== */
+(function () {
+  'use strict';
+  const A = window.App, U = A.ui, esc = U.esc, f = U.fmtFecha, pct = U.pct;
+  const COLOR = { plan: '#257de0', real: '#f47230', original: '#9a9a9a' };
+
+  function recargar(pid, tab) { A.go('proyecto', { id: pid, tab: tab }); }
+  function hoyStr() { return A.S.boot && A.S.boot.app ? A.S.boot.app.hoy : new Date().toISOString().substring(0, 10); }
+
+  function estadoTag(a) {
+    if (a.estado === 'Suspendida') return '<span class="tag gris">Suspendida</span>';
+    if (a.estado === 'Finalizada') return '<span class="tag trad">Finalizada</span>';
+    if (a.vencida) return '<span class="tag" style="background:#fee2e2;color:#991b1b">⚠ Vencida</span>';
+    if (a.atrasada) return '<span class="tag" style="background:#fef3c7;color:#92400e">⚠ Atrasada</span>';
+    return '<span class="tag gris">' + esc(a.estado) + '</span>';
+  }
+
+  /** Barra pequeña: relleno = avance real, marca = avance esperado hoy. */
+  function miniAvance(real, esperado, atrasada) {
+    return '<div class="pbar ' + (atrasada ? 'amarillo' : 'verde') + '" style="margin-top:4px" title="Real ' + Math.round(real) + '% · Esperado ' + Math.round(esperado * 100) + '%">' +
+      '<span style="width:' + Math.min(100, real) + '%"></span><i style="left:' + Math.min(100, esperado * 100) + '%"></i></div>' +
+      '<div class="small"><b>' + Math.round(real) + '%</b>' + (esperado > 0 && real < 100 ? ' <span class="muted">/ ' + Math.round(esperado * 100) + '% esperado</span>' : '') + '</div>';
+  }
+
+  // ============================================================ CRONOGRAMA
+  A.tabs['TRADICIONAL.cronograma'] = function (body, det) {
+    const pid = det.proyecto.id;
+    const mas = !!A.S.params.masColumnas;
+    return A.api('getCronograma', { proyectoId: pid }).then(function (c) {
+      const g = c.permisos.gestionar, puedeLB = c.permisos.lineaBase;
+      const lb = c.lineaBase;
+      // Un solo aviso, el más importante
+      let aviso = '';
+      if (c.pendiente) {
+        aviso = avisoBarra('Hay un cambio de línea base (v' + c.pendiente.version + ') esperando aprobación.', '<button id="btnVerLB">Ver</button>');
+      } else if (!lb && c.actividades.length) {
+        aviso = avisoBarra('El avance aún no se mide: falta congelar la línea base.', puedeLB ? '<button class="primary" id="btnLB">Congelar línea base</button>' : '');
+      } else if (lb && c.cambiosPendientes) {
+        aviso = avisoBarra(c.cambiosPendientes + ' cambio(s) del cronograma todavía no están en la línea base.', puedeLB ? '<button class="primary" id="btnLB">Solicitar nueva versión</button>' : '');
+      }
+      const porFase = {};
+      c.actividades.forEach(function (a) { (porFase[a.faseId] = porFase[a.faseId] || []).push(a); });
+      const nCols = 6 + (mas ? 2 : 0);
+
+      body.innerHTML = aviso +
+        '<div class="card"><div class="page-head" style="margin-bottom:12px"><div><h3>Cronograma' +
+          U.ayuda('Haz clic en una actividad para editarla. El peso se calcula por la duración en días hábiles; los hitos pesan 0.') + '</h3>' +
+          '<div class="muted small">' + c.actividades.length + ' actividades' + (lb ? ' · línea base v' + lb.version + ', fin ' + f(lb.fechaFin) : '') + '</div></div>' +
+          '<div class="btn-row"><button class="link" id="btnMas">' + (mas ? 'Menos columnas' : 'Más columnas') + '</button>' +
+          (g ? '<button id="btnImp">Importar de Excel</button><button id="btnFase">+ Fase</button>' +
+            (c.fases.length ? '<button class="primary" id="btnAct">+ Actividad</button>' : '') : '') + '</div></div>' +
+        (c.fases.length ? '<div class="table-wrap"><table><thead><tr><th style="width:52px">EDT</th><th>Actividad</th><th>Responsable</th><th>Plan</th>' +
+          (mas ? '<th>Días</th><th>Peso</th>' : '') + '<th style="min-width:140px">Avance</th><th>Estado</th></tr></thead><tbody>' +
+          c.fases.map(function (fa) {
+            const acts = porFase[fa.id] || [];
+            return '<tr style="background:var(--surface-2)"' + (g ? ' class="click" data-fase="' + esc(fa.id) + '" title="Clic para renombrar"' : '') + '>' +
+              '<td><b>' + esc(fa.codigoEdt) + '</b></td><td colspan="' + (nCols - 1) + '"><b>' + esc(fa.nombre) + '</b> <span class="muted small">· ' + acts.length + ' act.</span></td></tr>' +
+              acts.map(function (a) {
+                const susp = a.estado === 'Suspendida';
+                return '<tr' + (g ? ' class="click" data-act="' + esc(a.id) + '"' : '') + (susp ? ' style="opacity:.55"' : '') + '>' +
+                  '<td class="muted">' + esc(a.codigoEdt) + '</td>' +
+                  '<td>' + (a.esHito ? '◆ ' : '') + esc(a.nombre) + (a.origen === 'CAMBIO' && !a.pesoLB ? ' <span class="tag gris" title="Agregada después de la línea base">nueva</span>' : '') + '</td>' +
+                  '<td class="small">' + (esc(a.responsable) || '<span class="muted">—</span>') + '</td>' +
+                  '<td class="small" style="white-space:nowrap">' + (a.esHito ? f(a.fechaFinPlan) : f(a.fechaInicioPlan).substring(0, 5) + ' → ' + f(a.fechaFinPlan)) + '</td>' +
+                  (mas ? '<td>' + a.diasHabiles + '</td><td>' + (a.esHito ? '—' : a.pesoCalculado.toFixed(1) + '%') + '</td>' : '') +
+                  '<td>' + miniAvance(a.avanceReal || 0, a.esperadoPct, a.atrasada) + '</td><td>' + estadoTag(a) + '</td></tr>';
+              }).join('') + (acts.length ? '' : '<tr><td></td><td colspan="' + (nCols - 1) + '" class="muted small">Sin actividades.</td></tr>');
+          }).join('') + '</tbody></table></div>'
+          : '<div class="empty"><h3>Arma tu cronograma</h3><p>Crea una fase y sus actividades, o impórtalas desde Excel.</p>' +
+            (g ? '<div class="btn-row" style="justify-content:center;margin-top:12px"><button id="btnImp2">Importar de Excel</button><button class="primary" id="btnFase2">Crear la primera fase</button></div>' : '') + '</div>') +
+        '</div>';
+
+      const on = function (id, fn) { const b = document.getElementById(id); if (b) b.onclick = fn; };
+      on('btnLB', function () { modalLineaBase(pid, !!lb); });
+      on('btnVerLB', function () { recargar(pid, 'lineaBase'); });
+      on('btnMas', function () { A.go('proyecto', { id: pid, tab: 'cronograma', masColumnas: !mas }); });
+      if (!g) return;
+      on('btnFase', function () { modalFase(pid, null); }); on('btnFase2', function () { modalFase(pid, null); });
+      on('btnImp', function () { modalImportar(pid); }); on('btnImp2', function () { modalImportar(pid); });
+      on('btnAct', function () { modalActividad(c, null); });
+      body.querySelectorAll('[data-fase]').forEach(function (tr) {
+        tr.onclick = function () { modalFase(pid, c.fases.filter(function (x) { return x.id === tr.getAttribute('data-fase'); })[0], !(porFase[tr.getAttribute('data-fase')] || []).length); };
+      });
+      body.querySelectorAll('[data-act]').forEach(function (tr) {
+        tr.onclick = function () { modalActividad(c, c.actividades.filter(function (x) { return x.id === tr.getAttribute('data-act'); })[0]); };
+      });
+    });
+  };
+
+  function avisoBarra(texto, botones) {
+    return '<div class="card" style="border-left:4px solid var(--amarillo);border-radius:0 10px 10px 0;margin-bottom:14px;display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 16px">' +
+      '<div>' + esc(texto) + '</div><div class="btn-row">' + botones + '</div></div>';
+  }
+
+  function modalFase(pid, fa, vacia) {
+    U.modal(fa ? 'Renombrar fase' : 'Nueva fase', '<label>Nombre de la fase o entregable *</label><input type="text" name="nombre" maxlength="150" required value="' + esc(fa && fa.nombre) + '">', {
+      extra: fa && vacia ? [{ texto: 'Eliminar fase', clase: 'danger', onClick: function (m, cerrar) {
+        A.api('deleteFase', { id: fa.id }).then(function () { cerrar(); recargar(pid, 'cronograma'); }).catch(U.err);
+      } }] : [],
+      onOk: function (root) {
+        const d = U.leerForm(root); d.proyectoId = pid; if (fa) d.id = fa.id;
+        return A.api('saveFase', d).then(function () { recargar(pid, 'cronograma'); });
+      }
+    });
+  }
+
+  function modalActividad(c, a) {
+    const pid = c.proyecto.id;
+    const resp = c.miembros.map(function (m) { return { v: m.email, t: m.nombre || m.email }; });
+    const m = U.modal(a ? a.codigoEdt + ' · ' + a.nombre : 'Nueva actividad',
+      '<div class="form">' +
+        '<div class="full"><label>Actividad *</label><input type="text" name="nombre" maxlength="200" required value="' + esc(a && a.nombre) + '"></div>' +
+        '<div><label>Fase *</label><select name="faseId" required>' + U.opciones(c.fases.map(function (x) { return { v: x.id, t: x.codigoEdt + '. ' + x.nombre }; }), a ? a.faseId : c.fases[c.fases.length - 1].id) + '</select></div>' +
+        '<div><label>Responsable</label><select name="responsableEmail">' + U.opciones(resp, a && a.responsableEmail, true) + '</select></div>' +
+        '<div><label>Inicio *</label><input type="date" name="fechaInicioPlan" required value="' + esc(a ? a.fechaInicioPlan : c.hoy) + '"></div>' +
+        '<div><label>Fin *</label><input type="date" name="fechaFinPlan" required data-despues="fechaInicioPlan" value="' + esc(a && a.fechaFinPlan) + '"></div>' +
+        '<div class="full"><label class="check"><input type="checkbox" name="esHito"' + (a && a.esHito ? ' checked' : '') + '> Es un hito (una sola fecha, no suma avance)</label></div>' +
+      '</div>' +
+      '<details class="seccion"><summary>Más opciones</summary><div class="cuerpo"><div class="form">' +
+        '<div><label>Peso manual' + U.ayuda('Vacío = se calcula por duración. Todos los pesos se ajustan para sumar 100%.') + '</label><input type="number" name="pesoManual" min="0" max="1000" step="0.1" value="' + esc(a && a.pesoManual) + '"></div>' +
+        '<div><label>Predecesoras (EDT)</label><input type="text" name="predecesoras" placeholder="1.1, 1.2" value="' + esc(a && a.predecesoras) + '"></div>' +
+        (c.proyecto.modCostos ? '<div><label>Presupuesto (' + esc(c.proyecto.moneda || 'Bs') + ')</label><input type="number" name="presupuesto" min="0" step="0.01" value="' + esc(a && a.presupuesto) + '"></div>' : '') +
+        (a ? '<div class="full"><label class="check"><input type="checkbox" name="suspendida"' + (a.estado === 'Suspendida' ? ' checked' : '') + '> Suspendida</label></div>' : '') +
+      '</div></div></details>' +
+      (c.lineaBase ? '<p class="hint">Los cambios de fechas se aplican a la línea base cuando se aprueba una nueva versión.</p>' : ''),
+      {
+        extra: a ? [{ texto: 'Eliminar', clase: 'danger', onClick: function (mm, cerrar) {
+          if (!window.confirm('¿Eliminar "' + a.nombre + '"? Si ya tiene avance o está en la línea base, quedará como Suspendida.')) return;
+          A.api('deleteActividad', { id: a.id }).then(function (r) {
+            cerrar(); U.toast(r.suspendida ? 'Actividad suspendida (tenía historial)' : 'Actividad eliminada', 'ok'); recargar(pid, 'cronograma');
+          }).catch(U.err);
+        } }] : [],
+        onOk: function (root) {
+          const d = U.leerForm(root); d.proyectoId = pid;
+          if (a) { d.id = a.id; d.actualizado = a.actualizado || ''; d.creado = a.creado || ''; } else delete d.suspendida;
+          if (d.esHito) d.fechaFinPlan = d.fechaFinPlan || d.fechaInicioPlan;
+          return A.api('saveActividad', d).then(function () { U.toast('Guardado', 'ok'); recargar(pid, 'cronograma'); });
+        }
+      });
+    const hito = m.querySelector('[name=esHito]'), fin = m.querySelector('[name=fechaFinPlan]'), ini = m.querySelector('[name=fechaInicioPlan]');
+    const sync = function () { fin.closest('div').style.display = hito.checked ? 'none' : ''; if (hito.checked) fin.value = ini.value; };
+    hito.onchange = sync; ini.addEventListener('change', function () { if (hito.checked) fin.value = ini.value; }); sync();
+  }
+
+  // -------- Importación desde Excel (pegar celdas)
+  function parsearPegado(txt) {
+    const filas = txt.replace(/\r/g, '').split('\n').filter(function (l) { return l.trim(); }).map(function (l) { return l.split('\t'); });
+    if (filas.length && /fase|actividad/i.test(filas[0].join(' '))) filas.shift(); // encabezado
+    return filas.map(function (c) {
+      return { fase: (c[0] || '').trim(), nombre: (c[1] || '').trim(), responsable: (c[2] || '').trim(),
+        inicio: (c[3] || '').trim(), fin: (c[4] || '').trim(), peso: (c[5] || '').trim(), hito: (c[6] || '').trim(), presupuesto: (c[7] || '').trim() };
+    });
+  }
+
+  function modalImportar(pid) {
+    const m = U.modal('Importar actividades desde Excel',
+      '<p class="small">Copia en Excel las columnas en este orden (con o sin encabezado) y pégalas abajo:</p>' +
+      '<div class="table-wrap" style="margin-bottom:10px"><table class="small"><thead><tr><th>Fase</th><th>Actividad</th><th>Responsable (correo)</th><th>Inicio</th><th>Fin</th><th>Peso (opc.)</th><th>Hito (sí/no)</th><th>Presupuesto (opc.)</th></tr></thead>' +
+      '<tbody><tr><td>Análisis</td><td>Levantamiento</td><td>ana@empresa.com</td><td>01/12/2026</td><td>04/12/2026</td><td></td><td></td><td>5000</td></tr></tbody></table></div>' +
+      '<textarea id="pegado" style="min-height:160px;font-family:monospace;font-size:12px" placeholder="Pega aquí las filas copiadas de Excel"></textarea>' +
+      '<div id="prev" class="hint"></div>',
+      { okText: 'Importar', onOk: function () {
+          const filas = parsearPegado(m.querySelector('#pegado').value);
+          if (!filas.length) { U.toast('Pega al menos una fila.', 'error'); return false; }
+          return A.api('importarActividades', { proyectoId: pid, filas: filas }).then(function (r) {
+            U.toast(r.creadas + ' actividades importadas', 'ok');
+            if (r.advertencias.length) U.modal('Importación con advertencias', '<ul>' + r.advertencias.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') + '</ul>', {});
+            recargar(pid, 'cronograma');
+          });
+        } });
+    m.querySelector('#pegado').oninput = function () {
+      const n = parsearPegado(this.value).length;
+      m.querySelector('#prev').textContent = n ? n + ' fila(s) detectada(s). Las fases que no existan se crean automáticamente.' : '';
+    };
+  }
+
+  // -------- Línea base
+  function modalLineaBase(pid, existe, scrum) {
+    U.modal(existe ? 'Nueva versión de línea base' : 'Congelar línea base',
+      existe
+        ? '<p class="small muted">Si mueve la fecha fin más del límite, la aprobará el responsable del área.</p>' +
+          '<div class="form"><div><label>Tipo de cambio *</label><select name="tipoCambio" required>' +
+          U.opciones([{ v: 'ALCANCE', t: 'Cambio de alcance' }, { v: 'TIEMPO', t: 'Cambio de tiempo (fechas)' }, { v: 'REPLANIFICACION', t: 'Replanificación general' }], '', true) + '</select></div>' +
+          '<div class="full"><label>Justificación *</label><textarea name="justificacion" required minlength="15" placeholder="Qué cambió, por qué y quién lo solicitó"></textarea></div></div>'
+        : '<p>' + (scrum ? 'Las historias asignadas a los sprints, con sus puntos y fechas comprometidas, quedan' : 'El cronograma actual queda') + ' como <b>plan oficial (v1)</b>. Desde ahora el avance real se compara contra él.</p>',
+      { okText: existe ? 'Enviar' : 'Congelar', onOk: function (root) {
+          const d = U.leerForm(root); d.proyectoId = pid;
+          return A.api('congelarLineaBase', d).then(function (r) {
+            if (r.pendiente) {
+              U.toast('Solicitud enviada: la v' + r.version.version + ' queda pendiente de aprobación de ' + r.aprobadores.join(' o '), 'ok');
+              recargar(pid, 'lineaBase'); return;
+            }
+            let msg = 'Línea base v' + r.version.version + ' congelada';
+            if (r.resumen) msg += ' · ' + r.resumen.cambios + ' cambio(s) · ' + (r.resumen.diasImpactoProyecto > 0 ? '+' : '') + r.resumen.diasImpactoProyecto + ' días hábiles en la fecha fin';
+            U.toast(msg, 'ok'); recargar(pid, 'lineaBase');
+          });
+        } });
+  }
+
+  // ============================================================ REPORTE DE AVANCE
+  A.tabs['TRADICIONAL.avance'] = function (body, det) {
+    const pid = det.proyecto.id;
+    const todas = !!A.S.params.todas;
+    return Promise.all([A.api('getCronograma', { proyectoId: pid }), A.api('historialAvance', { proyectoId: pid })]).then(function (res) {
+      const c = res[0], hist = res[1];
+      const g = c.permisos.avanceTodos, yo = c.permisos.email;
+      const abiertas = c.actividades.filter(function (a) { return a.estado !== 'Suspendida' && a.estado !== 'Finalizada'; })
+        .filter(function (a) { return (g && todas) || String(a.responsableEmail).toLowerCase() === yo; });
+      // Solo lo que ya empezó (o ya tiene avance); lo futuro queda aparte para no distraer
+      const lista = abiertas.filter(function (a) { return (a.lbInicio || a.fechaInicioPlan) <= c.hoy || (a.avanceReal || 0) > 0; })
+        .sort(function (a, b) { return (b.esperadoPct * 100 - (b.avanceReal || 0)) - (a.esperadoPct * 100 - (a.avanceReal || 0)); });
+      const proximas = abiertas.filter(function (a) { return lista.indexOf(a) < 0; })
+        .sort(function (a, b) { return (a.lbInicio || a.fechaInicioPlan) < (b.lbInicio || b.fechaInicioPlan) ? -1 : 1; });
+      body.innerHTML =
+        '<div class="card"><div class="page-head" style="margin-bottom:8px"><div><h3>' + (todas ? 'Avance de todo el equipo' : 'Mis actividades') +
+          U.ayuda('Escribe el % real y pulsa Guardar (o Enter). Si va atrasada, te pediremos el motivo. Las más atrasadas aparecen primero.') + '</h3></div>' +
+          (g ? '<button class="link" id="btnTodas">' + (todas ? 'Ver solo las mías' : 'Ver todo el equipo') + '</button>' : '') + '</div>' +
+        (lista.length ? lista.map(function (a) {
+          return '<div class="pend" data-id="' + esc(a.id) + '" data-actual="' + (a.avanceReal || 0) + '"><div><b>' + (a.esHito ? '◆ ' : '') + esc(a.nombre) + '</b>' +
+            '<div class="small muted">' + esc(a.codigoEdt) + (todas ? ' · ' + esc(a.responsable || 'sin responsable') : '') + ' · termina ' + f(a.lbFin || a.fechaFinPlan) +
+            (a.atrasada ? ' · <span style="color:var(--amarillo)">debería ir en ' + Math.round(a.esperadoPct * 100) + '%</span>' : '') +
+            ' · <a href="#" data-fecha>otra fecha</a></div>' +
+            '<input type="date" name="fecha" value="' + esc(c.hoy) + '" max="' + esc(c.hoy) + '" style="display:none;max-width:170px;margin-top:6px"></div>' +
+            '<div class="pbar-wrap">' + miniAvance(a.avanceReal || 0, a.esperadoPct, a.atrasada) + '</div>' +
+            '<input type="number" name="avancePct" min="0" max="100" step="5" value="' + (a.avanceReal || 0) + '" aria-label="Nuevo avance">' +
+            '<button class="primary" data-rep>Guardar</button></div>';
+        }).join('') : '<div class="empty"><h3>Nada para reportar hoy</h3><p>' + (g && !todas ? 'Puedes ver las actividades del equipo.' : 'No hay actividades en curso.') + '</p></div>') +
+        '</div>' +
+        (proximas.length ? '<details class="seccion"><summary>Próximas actividades<span class="muted">' + proximas.length + ' aún no empiezan</span></summary><div class="cuerpo">' +
+          proximas.map(function (a) {
+            return '<div class="small" style="padding:6px 0;border-bottom:1px solid #f1f5f9">' + esc(a.codigoEdt) + ' <b>' + esc(a.nombre) + '</b> · empieza ' + f(a.lbInicio || a.fechaInicioPlan) +
+              (todas ? ' · ' + esc(a.responsable || 'sin responsable') : '') + '</div>';
+          }).join('') + '</div></details>' : '') +
+        '<details class="seccion"><summary>Historial de reportes<span class="muted">' + hist.length + ' registro(s)</span></summary><div class="cuerpo">' +
+          (hist.length ? '<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Actividad</th><th>Avance</th><th>Comentario</th><th>Reportó</th></tr></thead><tbody>' +
+            hist.slice(0, 60).map(function (h) {
+              return '<tr><td>' + f(h.fecha) + '</td><td>' + esc(h.codigoEdt) + ' ' + esc(h.actividad) + '</td><td><b>' + h.avancePct + '%</b></td>' +
+                '<td class="small">' + esc(h.comentario) + '</td><td class="small">' + esc(h.usuario) + '</td></tr>';
+            }).join('') + '</tbody></table></div>' : '<p class="muted">Aún no hay reportes.</p>') +
+        '</div></details>';
+
+      const bt = document.getElementById('btnTodas');
+      if (bt) bt.onclick = function () { A.go('proyecto', { id: pid, tab: 'avance', todas: !todas }); };
+      body.querySelectorAll('.pend[data-id]').forEach(function (row) {
+        const inp = row.querySelector('[name=avancePct]'), fecha = row.querySelector('[name=fecha]'), btn = row.querySelector('[data-rep]');
+        row.querySelector('[data-fecha]').onclick = function (e) { e.preventDefault(); fecha.style.display = fecha.style.display === 'none' ? '' : 'none'; };
+        const enviar = function () {
+          const v = inp.value.trim();
+          if (v === '' || Number(v) < 0 || Number(v) > 100) { inp.classList.add('invalido'); inp.focus(); return U.toast('El avance debe estar entre 0 y 100.', 'error'); }
+          if (fecha.value > c.hoy) return U.toast('La fecha no puede ser futura.', 'error');
+          inp.classList.remove('invalido');
+          btn.disabled = true; btn.textContent = 'Guardando…';
+          A.reportar({ actividadId: row.getAttribute('data-id'), avancePct: v, fecha: fecha.value, actual: Number(row.getAttribute('data-actual')) },
+            function () { U.toast('Avance registrado', 'ok'); A.go('proyecto', A.S.params); },
+            function () { btn.disabled = false; btn.textContent = 'Guardar'; });
+        };
+        btn.onclick = enviar;
+        inp.onkeydown = function (e) { if (e.key === 'Enter') enviar(); };
+      });
+    });
+  };
+
+  /**
+   * Reporta avance desde cualquier pantalla (también desde "Lo que te toca hoy").
+   * Pide comentario si baja el avance y motivo si queda atrasada: solo cuando hace falta.
+   */
+  let motivosCache = null;
+  A.reportar = function (d, alTerminar, alFallar) {
+    const pedirComentario = function () {
+      return new Promise(function (resolve) {
+        if (d.actual == null || Number(d.avancePct) >= d.actual) return resolve(d);
+        let ok = false;
+        U.modal('¿Por qué baja el avance?', '<p>Pasa de ' + d.actual + '% a ' + d.avancePct + '%.</p><label>Explicación *</label><textarea name="comentario" required></textarea>', {
+          okText: 'Continuar', onOk: function (root) { ok = true; resolve(Object.assign({}, d, U.leerForm(root))); }
+        });
+        // si cierra sin continuar, se reactiva el botón
+        setTimeout(function vigilar() { if (!ok && !document.querySelector('.overlay')) alFallar(); else if (!ok) setTimeout(vigilar, 300); }, 300);
+      });
+    };
+    pedirComentario().then(function (d2) {
+      const datos = Object.assign({}, d2); delete datos.actual;
+      return A.api('reportarAvance', datos).then(function (r) {
+        if (!r.requiereMotivo) return alTerminar(r);
+        const abrir = function (motivos) {
+          let ok = false;
+          U.modal('¿Qué está retrasando esta actividad?',
+            '<p>' + esc(r.mensaje) + '</p><div class="form">' +
+            '<div class="full"><label>Motivo *</label><select name="motivoId" required>' + U.opciones(motivos.map(function (m) { return { v: m.id, t: m.motivo }; }), '', true) + '</select></div>' +
+            '<div class="full"><label>Detalle *</label><textarea name="comentario" required placeholder="Qué pasó y qué se está haciendo">' + esc(datos.comentario || '') + '</textarea></div>' +
+            '<div><label>Días de impacto estimados' + U.ayuda('Cuántos días hábiles calcula que retrasa la actividad. Sugerido según el atraso actual.') + '</label>' +
+              '<input type="number" name="diasImpacto" min="0" max="365" value="' + r.diasSugeridos + '"></div></div>',
+            { okText: 'Guardar avance', onOk: function (root) {
+                ok = true;
+                return A.api('reportarAvance', Object.assign({}, datos, U.leerForm(root))).then(function (r2) { alTerminar(r2); });
+              } });
+          setTimeout(function vigilar() { if (!ok && !document.querySelector('.overlay')) alFallar(); else if (!ok) setTimeout(vigilar, 300); }, 300);
+        };
+        if (motivosCache) abrir(motivosCache);
+        else A.api('listMotivos', {}).then(function (m) { motivosCache = m; abrir(m); });
+      });
+    }).catch(function (e) { alFallar(); U.err(e); });
+  };
+
+  // ============================================================ LÍNEA BASE Y CAMBIOS
+  const TIPO_CAMBIO = { INICIAL: 'Inicial', ALCANCE: 'Alcance', TIEMPO: 'Tiempo', REPLANIFICACION: 'Replanificación' };
+  const TIPO_ITEM = { AGREGA: 'agregada', QUITA: 'retirada', REPROGRAMA: 'reprogramada', REESTIMA: 'cambia de peso o puntos' };
+
+  A.tabs['TRADICIONAL.lineaBase'] = A.tabs['SCRUM.lineaBase'] = function (body, det) {
+    const pid = det.proyecto.id, scrum = det.proyecto.tipo === 'SCRUM';
+    return A.api('getLineaBase', { proyectoId: pid }).then(function (lb) {
+      const g = lb.permisos.gestionar;
+      const hayPendiente = lb.versiones.some(function (v) { return v.estado === 'PROPUESTA'; });
+      const cambiosPorVersion = {};
+      lb.cambios.forEach(function (c) { (cambiosPorVersion[c.versionId] = cambiosPorVersion[c.versionId] || []).push(c); });
+      const sinVersion = cambiosPorVersion[''] || [];
+      body.innerHTML =
+        '<div class="page-head" style="margin-bottom:12px"><div><h3>Versiones de la línea base' +
+          U.ayuda('Cada versión congela fechas y pesos. Escala al área si la fecha fin se mueve más de ' + lb.escalamiento.dias + ' días hábiles o más del ' + Math.round(lb.escalamiento.pct * 100) + '% de la duración.') + '</h3></div>' +
+          (g && !hayPendiente ? '<button class="primary" id="btnLB2">' + (lb.versiones.length ? 'Solicitar nueva versión' : 'Congelar línea base') + '</button>' : '') + '</div>' +
+        (sinVersion.length ? '<div class="card" style="margin-bottom:10px;background:#fffbeb;border-color:#fde68a"><b>' + sinVersion.length + ' cambio(s) de alcance durante los sprints, aún sin versión</b>' +
+          '<div class="small muted">Quedan registrados y ya se reflejan en el burnup. Solicita una nueva versión para incorporarlos formalmente a la línea base.</div><ul class="small" style="margin:6px 0 0 18px;padding:0">' +
+          sinVersion.map(function (c) { return '<li>' + esc(c.codigoEdt) + ' ' + esc(c.actividad) + ' — ' + esc(TIPO_ITEM[c.tipo] || c.tipo) + ' (' + (c.unidadesDelta > 0 ? '+' : '') + c.unidadesDelta + ' pts' + (c.diasImpacto ? ', ~' + c.diasImpacto + ' días' : '') + '): ' + esc(c.justificacion) + '</li>'; }).join('') + '</ul></div>' : '') +
+        (lb.versiones.length ? lb.versiones.map(function (v) {
+          const cambios = cambiosPorVersion[v.id] || [];
+          const vigente = v.id === lb.vigenteId;
+          const estado = vigente ? '<span class="tag trad">Vigente</span>' : v.estado === 'PROPUESTA' ? '<span class="tag" style="background:#fef3c7;color:#92400e">Esperando aprobación</span>' :
+            v.estado === 'RECHAZADA' ? '<span class="tag" style="background:#fee2e2;color:#991b1b">Rechazada</span>' : '<span class="tag gris">Anterior</span>';
+          return '<div class="card" style="margin-bottom:10px' + (v.estado === 'PROPUESTA' ? ';background:#fffbeb;border-color:#fde68a' : '') + '">' +
+            '<div class="page-head" style="margin-bottom:4px"><div><b>v' + v.version + '</b> ' + estado +
+              ' <span class="muted small">· ' + esc(TIPO_CAMBIO[v.tipoCambio] || v.tipoCambio) + ' · ' + f(v.fecha) + '</span></div>' +
+              '<div style="text-align:right"><b>Fin ' + f(v.fechaFinPlan) + '</b>' + (v.version > 1 ? '<div class="small ' + (v.diasImpacto > 0 ? '' : 'muted') + '" style="' + (v.diasImpacto > 0 ? 'color:var(--rojo)' : '') + '">' +
+                (v.diasImpacto > 0 ? '+' : '') + (v.diasImpacto || 0) + ' días hábiles</div>' : '') + '</div></div>' +
+            (v.version > 1 || v.justificacion !== 'Línea base inicial' ? '<div>' + esc(v.justificacion) + '</div>' : '') +
+            '<div class="small muted" style="margin-top:4px">Solicitó ' + esc(v.solicitante) +
+              (v.estado === 'PROPUESTA' ? ' · aprueba ' + esc((v.aprobadores || []).join(' o ')) + (v.escalado ? ' (escalado al área)' : '') : (v.aprobador ? ' · decidió ' + esc(v.aprobador) : '')) +
+              (v.comentarioDecision ? ' · "' + esc(v.comentarioDecision) + '"' : '') + '</div>' +
+            (cambios.length ? '<details style="margin-top:8px"><summary class="small" style="cursor:pointer;color:var(--primary-2)">Ver ' + cambios.length + ' cambio(s)</summary>' +
+              '<ul class="small" style="margin:6px 0 0;padding-left:18px">' + cambios.map(function (c) {
+                return '<li>' + esc(c.codigoEdt) + ' ' + esc(c.actividad) + ' — ' + esc(TIPO_ITEM[c.tipo] || c.tipo) + (c.diasImpacto ? ' (' + (c.diasImpacto > 0 ? '+' : '') + c.diasImpacto + ' días)' : '') + '</li>';
+              }).join('') + '</ul></details>' : '') +
+            (v.estado === 'PROPUESTA' && v.diferidaHasta ? '<div class="small" style="margin-top:6px"><span class="tag gris">Decisión diferida hasta ' + f(v.diferidaHasta) + '</span></div>' : '') +
+            (v.estado === 'PROPUESTA' && v.puedeAprobar ? '<div class="btn-row" style="justify-content:flex-end;margin-top:10px"><button class="link" data-diferir="' + esc(v.id) + '">Diferir</button><button data-decidir="no" data-v="' + esc(v.id) + '">Rechazar</button>' +
+              '<button class="primary" data-decidir="si" data-v="' + esc(v.id) + '">Aprobar</button></div>' : '') +
+            '</div>';
+        }).join('') : '<div class="card empty"><h3>Sin línea base</h3><p>' + (scrum ? 'Cuando las historias estén asignadas a los sprints, congela la línea base para empezar a medir.' : 'Cuando el cronograma esté listo, congélalo para empezar a medir.') + '</p></div>') +
+        '<details class="seccion"><summary>Motivos de desfase registrados<span class="muted">' + lb.desfases.length + '</span></summary><div class="cuerpo">' +
+          (lb.desfases.length ? '<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>' + (scrum ? 'Historia' : 'Actividad') + '</th><th>Motivo</th><th>Días</th><th>Detalle</th></tr></thead><tbody>' +
+            lb.desfases.map(function (d) {
+              return '<tr><td>' + f(d.fecha) + '</td><td>' + esc(d.codigoEdt) + ' ' + esc(d.actividad) + '</td><td>' + esc(d.motivo) + '</td>' +
+                '<td>' + (d.diasImpacto === null || d.diasImpacto === '' ? '—' : d.diasImpacto) + '</td><td class="small">' + esc(d.descripcion) + '</td></tr>';
+            }).join('') + '</tbody></table></div>' : '<p class="muted">Sin desfases registrados.</p>') +
+        '</div></details>';
+      const b = document.getElementById('btnLB2');
+      if (b) b.onclick = function () { modalLineaBase(pid, lb.versiones.length > 0, scrum); };
+      body.querySelectorAll('[data-diferir]').forEach(function (btn) {
+        btn.onclick = function () {
+          U.modal('Diferir la decisión', '<div class="form"><div><label>Retomar el *</label><input type="date" name="diferidaHasta" required min="' + esc(A.S.boot.app.hoy) + '"></div>' +
+            '<div class="full"><label>Motivo *</label><textarea name="comentario" required placeholder="Por ejemplo: se decide en el comité del lunes"></textarea></div></div>',
+            { okText: 'Diferir', onOk: function (root) {
+                const d = U.leerForm(root);
+                return A.api('decidirLineaBase', { versionId: btn.getAttribute('data-diferir'), decision: 'diferir', diferidaHasta: d.diferidaHasta, comentario: d.comentario })
+                  .then(function () { U.toast('Decisión diferida', 'ok'); recargar(pid, 'lineaBase'); });
+              } });
+        };
+      });
+      body.querySelectorAll('[data-decidir]').forEach(function (btn) {
+        btn.onclick = function () {
+          const aprobar = btn.getAttribute('data-decidir') === 'si';
+          U.modal(aprobar ? 'Aprobar cambio' : 'Rechazar cambio',
+            '<label>' + (aprobar ? 'Comentario (opcional)' : 'Motivo del rechazo *') + '</label><textarea name="comentario"' + (aprobar ? '' : ' required') + '></textarea>',
+            { okText: aprobar ? 'Aprobar' : 'Rechazar', onOk: function (root) {
+                const d = U.leerForm(root);
+                return A.api('decidirLineaBase', { versionId: btn.getAttribute('data-v'), aprobar: aprobar, comentario: d.comentario })
+                  .then(function () { U.toast(aprobar ? 'Aprobado: nueva línea base vigente' : 'Cambio rechazado', 'ok'); recargar(pid, 'lineaBase'); });
+              } });
+        };
+      });
+    });
+  };
+
+  // ============================================================ DASHBOARD
+  let chartCurva = null;
+
+  A.tabs['TRADICIONAL.dashboard'] = function (body, det) {
+    const pid = det.proyecto.id;
+    return A.api('getDashboardTradicional', { proyectoId: pid }).then(function (d) {
+      if (!d.gantt.length) {
+        body.innerHTML = '<div class="card empty"><h3>Todavía no hay cronograma</h3><p>Carga las actividades en la pestaña Cronograma.</p></div>';
+        return;
+      }
+      const i = d.indicadores, dg = d.diagnostico;
+      const atraso = d.diasAtrasoProyectado;
+      const verOriginal = d.lineaBase && d.lineaBase.versiones > 1;
+      body.innerHTML =
+        // Nivel 1: la respuesta
+        '<div class="diag ' + dg.nivel + '"><div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><h2>' + esc(dg.titulo) + '</h2>' +
+          '<button class="link small" id="btnClaudeT" style="white-space:nowrap" title="Pide a tu Claude un análisis para gerencia">✦ Analizar con Claude</button></div>' + (dg.detalle ? '<div>' + esc(dg.detalle) + '</div>' : '') +
+          (d.focos.length ? '<div class="focos"><span class="small muted" style="align-self:center">Dónde mirar:</span>' + d.focos.map(function (x) {
+            return '<span class="foco" title="' + esc(x.responsable || '') + '">' + esc(x.codigoEdt) + ' ' + esc(x.nombre) + ' · −' + x.puntos.toFixed(1) + ' pts</span>';
+          }).join('') + '</div>' : '') + '</div>' +
+        '<div class="kpis">' +
+          kpi('Avance real', pct(i.realPct), 'plan ' + pct(i.planPct)) +
+          kpi('Fin proyectado', d.fechaFinProyectada ? f(d.fechaFinProyectada) : '—',
+            atraso == null ? 'comprometido ' + f(d.fechaFinLB) : atraso > 0 ? '<span style="color:var(--rojo)">+' + atraso + ' días hábiles</span>' : 'a tiempo') +
+          kpi('Actividades atrasadas', String(d.conteo.atrasadas), d.conteo.finalizadas + ' de ' + d.conteo.actividades + ' terminadas' +
+            (d.incidenciasAbiertas ? ' · ' + d.incidenciasAbiertas + ' incidencia(s) abierta(s)' : '')) +
+          (d.costos && !d.costos.sinPresupuesto ? kpi('Costo estimado al terminar', d.costos.moneda + ' ' + miles(d.costos.eac),
+            'presupuesto ' + miles(d.costos.bac) + (d.costos.cpi != null ? ' · índice de costo ' + d.costos.cpi.toFixed(2).replace('.', ',') : '')) : '') +
+        '</div>' +
+        '<div class="card"><div class="page-head" style="margin-bottom:6px"><h3>Curva S' + U.ayuda('Avance acumulado del proyecto. Si la línea real queda por debajo de la planificada, hay atraso.') + '</h3>' +
+          '<div class="legend small">' + leyenda(COLOR.plan, 'Planificado', false) + leyenda(COLOR.real, 'Real', false) + (verOriginal ? leyenda(COLOR.original, 'Plan original', true) : '') + '</div></div>' +
+          '<div style="position:relative;height:300px"><canvas id="cvCurva" role="img" aria-label="Curva S de avance planificado y real"></canvas></div>' +
+        '</div>' +
+        // Nivel 2: el detalle, plegado
+        '<details class="seccion"' + (d.pareto.length && dg.nivel !== 'verde' ? ' open' : '') + '><summary>Motivos de desfase<span class="muted">' + (d.pareto.length ? d.pareto.length + ' motivo(s), ordenados por días de impacto' : 'ninguno registrado') + '</span></summary>' +
+          '<div class="cuerpo">' + pareto(d.pareto) + '</div></details>' +
+        (d.riesgos ? '<details class="seccion"' + (d.riesgos.some(function (r) { return r.nivel === 'Alto'; }) ? ' open' : '') + '><summary>Riesgos abiertos<span class="muted">' + d.riesgos.length +
+          (d.riesgos.length ? ' · ' + d.riesgos.filter(function (r) { return r.nivel === 'Alto'; }).length + ' de nivel alto' : '') + '</span></summary><div class="cuerpo">' +
+          (window.App.matrizRiesgos ? window.App.matrizRiesgos(d.riesgos) : '') + '</div></details>' : '') +
+        '<details class="seccion"><summary>¿Dónde está el atraso?<span class="muted">Avance por fase y por responsable</span></summary><div class="cuerpo">' +
+          '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))"><div><h3 style="margin-bottom:10px">Por fase</h3>' + filasAvance(d.fases, function (x) { return x.codigoEdt + '. ' + x.nombre; }) + '</div>' +
+          '<div><h3 style="margin-bottom:10px">Por responsable</h3>' + filasAvance(d.responsables, function (x) { return x.nombre; }) + '</div></div></div></details>' +
+        '<details class="seccion"><summary>Gantt: plan contra real<span class="muted">Gris = línea base · azul = fechas actuales, relleno según avance</span></summary><div class="cuerpo">' + gantt(d) + '</div></details>' +
+        '<details class="seccion"><summary>Datos de la curva<span class="muted">Tabla por semana</span></summary><div class="cuerpo"><div class="table-wrap" style="max-height:260px;overflow:auto">' + tablaCurva(d) + '</div></div></details>';
+      const bct = document.getElementById('btnClaudeT');
+      if (bct) bct.onclick = function () { A.llevarAClaude(pid, 'estado'); };
+      dibujarCurva(d);
+    });
+  };
+
+  function miles(n) { return Math.round(Number(n) || 0).toLocaleString('es-BO'); }
+  /** Gráficos compartidos con el módulo Scrum. */
+  A.graficos = { curvaS: function (d) { dibujarCurva(d); }, kpi: function (t, v, s) { return kpi(t, v, s); }, leyenda: function (c, t, d) { return leyenda(c, t, d); },
+    tablaCurva: function (d) { return tablaCurva(d); }, COLOR: COLOR };
+
+  function kpi(t, v, sub) {
+    return '<div class="kpi"><div class="muted small">' + esc(t) + '</div><div class="kpi-v">' + esc(v) + '</div><div class="muted small">' + sub + '</div></div>';
+  }
+  function leyenda(color, texto, dash) {
+    return '<span style="display:inline-flex;align-items:center;gap:6px;margin-left:14px"><i style="width:18px;height:0;border-top:2px ' + (dash ? 'dashed' : 'solid') + ' ' + color + ';display:inline-block"></i>' + esc(texto) + '</span>';
+  }
+
+  function tablaCurva(d) {
+    const filas = d.curva.filter(function (p, idx) { return idx === 0 || idx === d.curva.length - 1 || new Date(p.fecha + 'T12:00:00').getDay() === 5 || p.fecha === d.hoy; });
+    return '<table class="small"><thead><tr><th>Fecha</th><th>Planificado</th><th>Real</th>' + (d.curva[0].original != null ? '<th>LB original</th>' : '') + '</tr></thead><tbody>' +
+      filas.map(function (p) {
+        return '<tr><td>' + f(p.fecha) + '</td><td>' + p.plan.toFixed(1) + '%</td><td>' + (p.real == null ? '—' : p.real.toFixed(1) + '%') + '</td>' +
+          (p.original != null ? '<td>' + p.original.toFixed(1) + '%</td>' : '') + '</tr>';
+      }).join('') + '</tbody></table>';
+  }
+
+  function dibujarCurva(d) {
+    const cv = document.getElementById('cvCurva');
+    if (!cv) return;
+    if (!window.Chart) { cv.parentNode.innerHTML = '<p class="muted">No se pudo cargar la librería de gráficos. Revisa la conexión y recarga.</p>'; return; }
+    if (chartCurva) { chartCurva.destroy(); chartCurva = null; }
+    const labels = d.curva.map(function (p) { return p.fecha; });
+    const idxHoy = labels.indexOf(d.hoy) >= 0 ? labels.indexOf(d.hoy) : labels.filter(function (x) { return x <= d.hoy; }).length - 1;
+    const sets = [
+      { label: 'Planificado', data: d.curva.map(function (p) { return p.plan; }), borderColor: COLOR.plan, backgroundColor: COLOR.plan, borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, tension: 0 },
+      { label: 'Real', data: d.curva.map(function (p) { return p.real; }), borderColor: COLOR.real, backgroundColor: COLOR.real, borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, tension: 0, spanGaps: false }
+    ];
+    if (d.curva[0].original != null) {
+      sets.push({ label: 'Plan original', data: d.curva.map(function (p) { return p.original; }), borderColor: COLOR.original, borderDash: [5, 4], borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: 0 });
+    }
+    const lineaHoy = {
+      id: 'hoy',
+      afterDatasetsDraw: function (ch) {
+        if (idxHoy < 0) return;
+        const x = ch.scales.x.getPixelForValue(idxHoy), a = ch.chartArea, ctx = ch.ctx;
+        ctx.save(); ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(x, a.top); ctx.lineTo(x, a.bottom); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = '#64748b'; ctx.font = '11px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('Hoy', x, a.top - 4);
+        // Etiquetas directas al final de Real (en hoy) y del Plan (al final)
+        ctx.font = '600 11px sans-serif'; ctx.textAlign = 'left';
+        const r = ch.getDatasetMeta(1).data[idxHoy];
+        if (r && d.curva[idxHoy].real != null) { ctx.fillStyle = '#1e293b'; ctx.fillText('Real ' + d.curva[idxHoy].real.toFixed(0) + '%', r.x + 6, r.y + 12); }
+        const p = ch.getDatasetMeta(0).data[idxHoy];
+        if (p) { ctx.fillStyle = '#1e293b'; ctx.fillText('Plan ' + d.curva[idxHoy].plan.toFixed(0) + '%', p.x + 6, p.y - 6); }
+        ctx.restore();
+      }
+    };
+    chartCurva = new Chart(cv, {
+      type: 'line', data: { labels: labels, datasets: sets }, plugins: [lineaHoy],
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        interaction: { mode: 'index', intersect: false },
+        layout: { padding: { top: 16, right: 56 } },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: '#64748b', maxRotation: 0, autoSkip: true, maxTicksLimit: 10, callback: function (v) { return f(labels[v]).substring(0, 5); } } },
+          y: { min: 0, max: 100, grid: { color: '#eef2f7' }, border: { display: false }, ticks: { color: '#64748b', stepSize: 25, callback: function (v) { return v + '%'; } } }
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#1e293b', padding: 10, displayColors: true, boxWidth: 8, boxHeight: 8,
+            callbacks: {
+              title: function (it) { return f(labels[it[0].dataIndex]); },
+              label: function (c) { return ' ' + c.dataset.label + ': ' + (c.parsed.y == null ? '—' : c.parsed.y.toFixed(1) + '%'); }
+            }
+          }
+        }
+      }
+    });
+  }
+
+  function pareto(lista) {
+    if (!lista.length) return '<p class="muted">Sin desfases registrados. Cuando una actividad se reporta atrasada, su motivo aparece aquí.</p>';
+    const max = Math.max.apply(null, lista.map(function (x) { return x.dias; }).concat([1]));
+    return lista.map(function (x) {
+      return '<div style="margin-bottom:10px"><div class="small" style="display:flex;justify-content:space-between;gap:8px"><span><b>' + esc(x.codigo) + '</b> ' + esc(x.motivo) + '</span>' +
+        '<span class="muted" style="white-space:nowrap">' + x.dias + ' días · ' + x.registros + ' act. · ' + Math.round(x.acumPct * 100) + '% acum.</span></div>' +
+        '<div class="bar" style="height:10px;margin-top:3px"><span style="width:' + (x.dias / max * 100).toFixed(1) + '%;background:' + COLOR.plan + '"></span></div></div>';
+    }).join('');
+  }
+
+  function filasAvance(lista, nombre) {
+    const l = lista.filter(function (x) { return x.peso > 0; });
+    if (!l.length) return '<p class="muted">Sin datos.</p>';
+    return l.map(function (x) {
+      const atr = x.plan - x.real > 0.0001;
+      return '<div style="margin-bottom:10px"><div class="small" style="display:flex;justify-content:space-between;gap:8px"><span>' + esc(nombre(x)) + '</span>' +
+        '<span class="muted">' + x.actividades + ' act.' + (x.atrasadas ? ' · <span style="color:var(--amarillo)">' + x.atrasadas + ' atrasada(s)</span>' : '') + '</span></div>' +
+        U.barraAvance({ realPct: x.real, planPct: x.plan, semaforo: atr ? 'amarillo' : 'verde' }) + '</div>';
+    }).join('');
+  }
+
+  function gantt(d) {
+    const fechas = [];
+    d.gantt.forEach(function (g) { [g.lbInicio, g.lbFin, g.inicio, g.fin, g.inicioReal, g.finReal].forEach(function (x) { if (x) fechas.push(x); }); });
+    fechas.push(d.hoy);
+    fechas.sort();
+    const t0 = new Date(fechas[0] + 'T00:00:00').getTime(), t1 = new Date(fechas[fechas.length - 1] + 'T00:00:00').getTime() + 864e5;
+    const pos = function (s, fin) { const t = new Date(s + 'T00:00:00').getTime() + (fin ? 864e5 : 0); return ((t - t0) / (t1 - t0) * 100).toFixed(2); };
+    // Marcas de mes
+    const meses = [];
+    const dd = new Date(t0); dd.setDate(1); dd.setMonth(dd.getMonth() + 1);
+    while (dd.getTime() < t1) { meses.push({ x: ((dd.getTime() - t0) / (t1 - t0) * 100).toFixed(2), t: dd.toLocaleDateString('es-BO', { month: 'short', year: '2-digit' }) }); dd.setMonth(dd.getMonth() + 1); }
+    const xHoy = pos(d.hoy, false);
+    const fases = {}; d.fases.forEach(function (fa) { fases[fa.id] = fa; });
+    let faseActual = null;
+    let html = '<div class="gantt"><div class="g-row g-head"><div class="g-lab small muted">' + f(fechas[0]) + ' → ' + f(fechas[fechas.length - 1]) + '</div><div class="g-track">' +
+      meses.map(function (m) { return '<span class="g-mes" style="left:' + m.x + '%">' + esc(m.t) + '</span>'; }).join('') + '</div></div>';
+    d.gantt.forEach(function (g) {
+      if (g.faseId !== faseActual) {
+        faseActual = g.faseId;
+        const fa = fases[g.faseId] || {};
+        html += '<div class="g-row g-fase"><div class="g-lab"><b>' + esc(fa.codigoEdt) + '. ' + esc(fa.nombre) + '</b></div><div class="g-track"></div></div>';
+      }
+      const susp = g.estado === 'Suspendida';
+      let barras = '';
+      if (g.lbInicio) barras += '<span class="g-lb" style="left:' + pos(g.lbInicio) + '%;width:' + Math.max(0.6, pos(g.lbFin, true) - pos(g.lbInicio)) + '%"></span>';
+      if (g.esHito) {
+        barras += '<span class="g-hito' + (g.avance >= 1 ? ' ok' : '') + '" style="left:calc(' + pos(g.fin) + '% - 6px)" title="Hito ' + f(g.fin) + '"></span>';
+      } else {
+        const w = Math.max(0.6, pos(g.fin, true) - pos(g.inicio));
+        barras += '<span class="g-bar" style="left:' + pos(g.inicio) + '%;width:' + w + '%" title="' + esc(g.nombre) + ': ' + f(g.inicio) + ' → ' + f(g.fin) + ' · avance ' + Math.round(g.avance * 100) + '% (esperado ' + Math.round(g.esperado * 100) + '%)">' +
+          '<span style="width:' + Math.min(100, g.avance * 100) + '%"></span></span>';
+      }
+      html += '<div class="g-row' + (susp ? ' g-susp' : '') + '"><div class="g-lab small"><span class="muted">' + esc(g.codigoEdt) + '</span> ' + esc(g.nombre) +
+        (g.atrasada ? ' <span style="color:var(--rojo)" title="Atrasada">⚠</span>' : '') + '<span class="muted"> · ' + Math.round(g.avance * 100) + '%</span></div>' +
+        '<div class="g-track">' + barras + '</div></div>';
+    });
+    html += '<div class="g-hoy" style="left:calc(var(--glab) + (100% - var(--glab)) * ' + (xHoy / 100) + ')"></div></div>';
+    return '<div class="table-wrap">' + html + '</div>';
+  }
+})();
+</script>

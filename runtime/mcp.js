@@ -1,0 +1,72 @@
+'use strict';
+/** Herramientas del conector de Claude (MCP) de MyWay. */
+const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
+const { z } = require('zod');
+const VERSION = require('../package.json').version;
+
+function texto(data) {
+  if (data && typeof data.texto === 'string') return data.texto;
+  if (data && typeof data.mensaje === 'string' && Object.keys(data).length === 1) return data.mensaje;
+  return JSON.stringify(data, null, 1);
+}
+
+// ------------------------------------------------------------ herramientas
+const LECTURA = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+const ESCRITURA = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+const proyecto = z.string().min(1).describe('Nombre (o parte del nombre) o código del proyecto, por ejemplo "SAI-WEB" o "PRY-0001".');
+
+const HERRAMIENTAS = [
+  ['quien_soy', 'Quién soy', 'Muestra con qué usuario de la app está conectado Claude y la fecha de hoy.', {}, LECTURA, 'quienSoy'],
+  ['mis_pendientes', 'Lo que me toca hoy', 'Lo que le toca hoy a la persona: daily por registrar, historias vencidas, actividades por reportar, acuerdos, aprobaciones e incidencias.', {}, LECTURA, 'misPendientes'],
+  ['listar_proyectos', 'Listar proyectos', 'Proyectos que la persona puede ver, con tipo, área, avance real contra planificado y semáforo.', {}, LECTURA, 'listarProyectos'],
+  ['resumen_proyecto', 'Resumen del proyecto', 'Estado completo del proyecto en texto: diagnóstico, avance contra plan, sprint en curso, pronóstico, cambios de alcance, motivos de desfase, tablero, impedimentos, riesgos e incidencias. Úsalo para explicar cómo va un proyecto y por qué está atrasado.',
+    { proyecto }, LECTURA, 'resumenProyecto'],
+  ['ver_tablero', 'Ver tablero del sprint', 'Tablero Kanban del sprint en curso de un proyecto Scrum (Planificado, En Progreso, Ejecutado, Observado).', { proyecto }, LECTURA, 'verTablero'],
+  ['ver_backlog', 'Ver backlog', 'Historias de usuario de un proyecto Scrum en orden de prioridad.',
+    { proyecto, filtro: z.enum(['pendientes', 'sin_sprint', 'por_aprobar', 'todas']).optional().describe('Por defecto: pendientes (no ejecutadas).') }, LECTURA, 'verBacklog'],
+  ['ver_historia', 'Ver historia de usuario', 'Detalle de una historia: "Como… quiero… para…", criterios de aceptación, puntos, etapa, sprint y tareas.',
+    { proyecto, historia: z.string().min(1).describe('Código (PB-06), id (HU-0001) o parte del título.') }, LECTURA, 'verHistoria'],
+  ['ver_daily', 'Ver daily', 'Registros del daily de un día (por defecto hoy): qué dijo cada persona, quién falta e impedimentos abiertos.',
+    { proyecto, fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('aaaa-mm-dd; por defecto hoy.') }, LECTURA, 'verDaily'],
+  ['ver_cronograma', 'Ver cronograma', 'Actividades de un proyecto tradicional con fechas, responsable y avance.',
+    { proyecto, solo_abiertas: z.boolean().optional().describe('Por defecto true: solo actividades no terminadas.') }, LECTURA, 'verCronograma',
+    q => ({ proyecto: q.proyecto, soloAbiertas: q.solo_abiertas !== false })],
+  ['ver_eventos', 'Ver eventos y acuerdos', 'Últimas reviews, retrospectivas y plannings, y los acuerdos pendientes de un proyecto Scrum.', { proyecto }, LECTURA, 'verEventos'],
+  ['registrar_daily', 'Registrar mi daily', 'Registra el daily de la persona conectada en un proyecto Scrum. Confirma el texto con la persona antes de registrarlo.',
+    { proyecto, hice: z.string().min(3).describe('Qué hizo desde el último daily.'), hare: z.string().min(3).describe('Qué hará hoy.'),
+      impedimento: z.string().optional().describe('Qué la bloquea, si algo la bloquea.'), motivo: z.string().optional().describe('Motivo del impedimento (por ejemplo "dependencia de sistemas").'),
+      fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Solo para completar un daily atrasado (aaaa-mm-dd).') }, ESCRITURA, 'registrarDaily'],
+  ['mover_historia', 'Mover historia de etapa', 'Mueve una historia del sprint en curso a otra etapa del tablero. Si se ejecuta con atraso, la app pide el motivo del desfase. Confirma con la persona antes de moverla.',
+    { proyecto, historia: z.string().min(1), etapa: z.enum(['Planificado', 'En Progreso', 'Ejecutado', 'Observado']),
+      comentario: z.string().optional().describe('Obligatorio para "Observado": qué se observó.'), motivo: z.string().optional().describe('Motivo del desfase, si la app lo pide.') }, ESCRITURA, 'moverHistoria'],
+  ['crear_historia', 'Crear historia de usuario', 'Crea una historia en el backlog de un proyecto Scrum (si quien la crea no es el Product Owner, queda como borrador). Muestra la historia a la persona y confirma antes de crearla.',
+    { proyecto, titulo: z.string().min(3), como: z.string().optional().describe('Tipo de usuario.'), quiero: z.string().optional(), para: z.string().optional(),
+      criterios: z.string().optional().describe('Criterios de aceptación, uno por línea.'), puntos: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3), z.literal(5), z.literal(8), z.literal(13), z.literal(21), z.literal(34)]).optional(),
+      prioridad: z.enum(['Must', 'Should', 'Could', "Won't"]).optional(), codigo: z.string().optional() }, ESCRITURA, 'crearHistoria'],
+  ['reportar_avance', 'Reportar avance de actividad', 'Reporta el % de avance de una actividad de un proyecto tradicional. Confirma con la persona antes de reportar.',
+    { proyecto, actividad: z.string().min(1).describe('Código EDT (1.2) o parte del nombre.'), avance_pct: z.number().min(0).max(100),
+      comentario: z.string().optional(), motivo: z.string().optional().describe('Motivo del desfase, si la app lo pide.') }, ESCRITURA, 'reportarAvance',
+    q => ({ proyecto: q.proyecto, actividad: q.actividad, avancePct: q.avance_pct, comentario: q.comentario, motivo: q.motivo })]
+];
+
+const INSTRUCCIONES = 'Conector de MyWay, el sistema de seguimiento de proyectos de la empresa (Scrum y Tradicional). ' +
+  'Responde en español. Para saber cómo va un proyecto usa resumen_proyecto. Antes de registrar, mover o crear algo, muestra a la persona lo que vas a hacer y pide su confirmación. ' +
+  'Si la app responde que falta el motivo del desfase, pregúntaselo a la persona usando las opciones que devuelve.';
+
+function crearServidorMcp(llamar) {
+  const s = new McpServer({ name: 'myway', version: VERSION }, { instructions: INSTRUCCIONES });
+  HERRAMIENTAS.forEach(([nombre, titulo, descripcion, esquema, anotaciones, accion, adaptar]) => {
+    s.registerTool(nombre, { title: titulo, description: descripcion, inputSchema: esquema, annotations: Object.assign({ title: titulo }, anotaciones) }, async (args) => {
+      try {
+        const data = await llamar(accion, adaptar ? adaptar(args || {}) : (args || {}));
+        return { content: [{ type: 'text', text: texto(data) }] };
+      } catch (e) {
+        return { isError: true, content: [{ type: 'text', text: e.message }] };
+      }
+    });
+  });
+  return s;
+}
+
+
+module.exports = { crearServidorMcp };

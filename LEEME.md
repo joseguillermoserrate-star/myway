@@ -1,0 +1,42 @@
+# MyWay — Seguimiento de proyectos (Scrum + Tradicional)
+
+App web para el seguimiento de proyectos Scrum y tradicionales: backlog, sprints, tablero Kanban, daily, curva S, línea base, desfases, eventos y conector con Claude.
+
+Todo corre en un solo contenedor (Coolify / Docker):
+
+- **Base de datos:** SQLite en `/data/myway.db` (volumen persistente).
+- **Ingreso:** correo y contraseña. "Entrar con Google" es opcional.
+- **Conector de Claude:** `https://<tu-dominio>/mcp/<llave>`. Cada persona genera su llave en la app (botón **Claude**).
+- **Tareas automáticas** (hora de Bolivia):
+  - Foto diaria de avance a las 06:00.
+  - Recordatorio del daily y aviso al Scrum Master, a las horas que fija Ajustes → Parámetros.
+  - Respaldo a las 02:00 en `/data/respaldos`. Se guardan los últimos 14.
+- **Excel:** el administrador descarga toda la información desde el enlace **Excel** de la barra superior.
+
+## Instalar en Coolify
+
+1. **New Resource → Public Repository** con la dirección de este repositorio. Build pack: **Dockerfile**. Puerto: **3000**.
+2. **Domains:** `https://myway.kroko.store`
+3. **Storages → Add volume:** destino `/data`.
+4. **Environment Variables** (ver `.env.ejemplo`):
+   - `PUBLIC_URL` = `https://myway.kroko.store`
+   - `ADMIN_EMAIL` = tu correo
+   - `ADMIN_PASSWORD_INICIAL` = una contraseña temporal. Al primer ingreso se pide cambiarla.
+   - Opcional: `SMTP_*` para enviar correos, `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET` para "Entrar con Google". En Google Cloud, la URI de redirección es `https://myway.kroko.store/auth/google/callback`.
+5. **Deploy.** Comprueba que funciona en `https://myway.kroko.store/salud`.
+
+## Primeros pasos
+
+1. Entra con tu correo y la contraseña inicial, y crea tu contraseña definitiva.
+2. **Ajustes → Usuarios → + Nuevo usuario.** Luego pulsa **Enlace de acceso** y envíaselo a la persona. Con ese enlace crea su contraseña. Vence en 72 horas y sirve una sola vez. También sirve para restablecer una contraseña olvidada.
+3. **Ajustes → Parámetros:** activa el conector de Claude.
+
+## Desarrollo
+
+```bash
+npm install
+ADMIN_EMAIL=yo@empresa.com ADMIN_PASSWORD_INICIAL='ClaveTemporal#1' PUBLIC_URL=http://localhost:3000 npm start
+npm test
+```
+
+Requiere Node 22.5 o superior (usa `node:sqlite`). La lógica de la app está en `app/`, en los mismos archivos `.gs` y `.html` de la versión Apps Script. `runtime/` los ejecuta en el servidor.

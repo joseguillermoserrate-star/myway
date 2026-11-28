@@ -1,0 +1,1173 @@
+<script>
+/* =====================================================================
+ *  Cliente de la web app (SPA sin dependencias)
+ * ===================================================================== */
+(function () {
+  'use strict';
+
+  // ------------------------------------------------------------ estado
+  const S = { boot: null, cat: null, usuarios: null, areas: null, vista: null, params: {},
+    filtros: { tipo: '', areaId: '', estado: 'ACTIVOS' }, abiertas: {} };
+  const $view = document.getElementById('view');
+
+  // ------------------------------------------------------------ utilidades
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function fmtFecha(s) {
+    if (!s) return '—';
+    const p = String(s).substring(0, 10).split('-');
+    return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : s;
+  }
+  function pct(x, d) { return x == null ? '—' : (x * 100).toFixed(d == null ? 0 : d) + '%'; }
+  function tipoNombre(t) { return t === 'SCRUM' ? 'Scrum' : 'Tradicional'; }
+  function tipoClase(t) { return t === 'SCRUM' ? 'scrum' : 'trad'; }
+  function el(html) { const d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstChild; }
+  function debounce(fn, ms) { let t; return function () { const a = arguments; clearTimeout(t); t = setTimeout(function () { fn.apply(null, a); }, ms); }; }
+
+  let pendientes = 0;
+  function loading(on) {
+    pendientes += on ? 1 : -1;
+    document.getElementById('loading').classList.toggle('on', pendientes > 0);
+  }
+
+  /** Llama al servidor. Devuelve una Promesa con data o lanza Error. */
+  function api(accion, payload) {
+    loading(true);
+    return new Promise(function (resolve, reject) {
+      const done = function (r) {
+        loading(false);
+        if (r && r.ok) resolve(r.data); else reject(new Error((r && r.error) || 'Error desconocido'));
+      };
+      const fail = function (e) { loading(false); reject(e instanceof Error ? e : new Error(String(e))); };
+      if (window.google && google.script && google.script.run) {
+        google.script.run.withSuccessHandler(done).withFailureHandler(fail).api(accion, payload || {});
+      } else if (window.MOCK_API) {
+        setTimeout(function () { try { done(window.MOCK_API(accion, payload || {})); } catch (e) { fail(e); } }, 150);
+      } else {
+        fail(new Error('Sin conexión con el servidor.'));
+      }
+    });
+  }
+
+  function toast(msg, tipo) {
+    const t = el('<div class="toast ' + (tipo || '') + '">' + esc(msg) + '</div>');
+    document.getElementById('toasts').appendChild(t);
+    setTimeout(function () { t.remove(); }, tipo === 'error' ? 6000 : 3000);
+  }
+  function err(e) { toast(e.message || String(e), 'error'); }
+
+  /**
+   * Valida en el navegador los campos marcados como required / min / max / fecha
+   * antes de enviar. Muestra el error junto al campo (no en un aviso suelto).
+   */
+  function validarCampos(root) {
+    let primero = null;
+    root.querySelectorAll('.err-campo').forEach(function (e) { e.remove(); });
+    root.querySelectorAll('.invalido').forEach(function (e) { e.classList.remove('invalido'); });
+    root.querySelectorAll('input[name],select[name],textarea[name]').forEach(function (inp) {
+      if (inp.disabled || inp.type === 'checkbox' || inp.offsetParent === null) return;
+      const v = String(inp.value || '').trim();
+      let msg = '';
+      if (inp.required && !v) msg = 'Obligatorio';
+      else if (v && inp.minLength > 0 && v.length < inp.minLength) msg = 'Escribe al menos ' + inp.minLength + ' caracteres';
+      else if (v && inp.type === 'number') {
+        const n = Number(v);
+        if (!isFinite(n)) msg = 'Debe ser un número';
+        else if (inp.min !== '' && n < Number(inp.min)) msg = 'Mínimo ' + inp.min;
+        else if (inp.max !== '' && n > Number(inp.max)) msg = 'Máximo ' + inp.max;
+      } else if (v && inp.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) msg = 'Fecha inválida';
+      else if (v && inp.type === 'date' && inp.max && v > inp.max) msg = 'No puede ser posterior a ' + fmtFecha(inp.max);
+      if (!msg && inp.hasAttribute('data-despues')) {
+        const otro = root.querySelector('[name="' + inp.getAttribute('data-despues') + '"]');
+        if (otro && otro.value && v && v < otro.value) msg = 'No puede ser anterior a ' + fmtFecha(otro.value);
+      }
+      if (msg) {
+        inp.classList.add('invalido');
+        inp.insertAdjacentHTML('afterend', '<div class="err-campo">' + esc(msg) + '</div>');
+        if (!primero) primero = inp;
+      }
+    });
+    if (primero) primero.focus();
+    return !primero;
+  }
+
+  /**
+   * Ventana modal. opciones: { onOk(m), okText, extra: [{ texto, clase, onClick(m) }] }
+   * Enter guarda (salvo en textareas) y Escape cierra.
+   */
+  function modal(titulo, bodyHtml, opciones) {
+    opciones = opciones || {};
+    const root = document.getElementById('modalRoot');
+    const m = el(
+      '<div class="overlay"><div class="modal" role="dialog" aria-modal="true">' +
+        '<header><h3>' + esc(titulo) + '</h3><button class="link" data-x aria-label="Cerrar">✕</button></header>' +
+        '<div class="body">' + bodyHtml + '</div>' +
+        '<footer>' + (opciones.extra || []).map(function (b, i) {
+          return '<button class="' + esc(b.clase || '') + '" data-extra="' + i + '" style="margin-right:auto">' + esc(b.texto) + '</button>';
+        }).join('') + '<button data-x>' + (opciones.onOk ? 'Cancelar' : 'Cerrar') + '</button>' +
+          (opciones.onOk ? '<button class="primary" data-ok>' + esc(opciones.okText || 'Guardar') + '</button>' : '') +
+        '</footer></div></div>');
+    const cerrar = function () { m.remove(); document.removeEventListener('keydown', teclas); };
+    const teclas = function (e) { if (e.key === 'Escape') cerrar(); };
+    document.addEventListener('keydown', teclas);
+    m.querySelectorAll('[data-x]').forEach(function (b) { b.onclick = cerrar; });
+    m.addEventListener('click', function (e) { if (e.target === m) cerrar(); });
+    (opciones.extra || []).forEach(function (b, i) {
+      m.querySelector('[data-extra="' + i + '"]').onclick = function () { b.onClick(m, cerrar); };
+    });
+    if (opciones.onOk) {
+      const ok = m.querySelector('[data-ok]');
+      ok.onclick = function () {
+        if (!validarCampos(m)) return;
+        ok.disabled = true; ok.textContent = 'Guardando…';
+        Promise.resolve(opciones.onOk(m)).then(function (r) {
+          if (r !== false) cerrar(); else { ok.disabled = false; ok.textContent = opciones.okText || 'Guardar'; }
+        }).catch(function (e) { ok.disabled = false; ok.textContent = opciones.okText || 'Guardar'; err(e); });
+      };
+      m.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA' && !ok.disabled) { e.preventDefault(); ok.click(); }
+      });
+    }
+    root.appendChild(m);
+    const first = m.querySelector('input:not([type=checkbox]):not([disabled]),select:not([disabled]),textarea');
+    if (first) first.focus();
+    return m;
+  }
+
+  /** Ícono "?" con la explicación al pasar el mouse o tocarlo (en lugar de texto siempre visible). */
+  function ayuda(texto) {
+    return '<span class="ayuda" tabindex="0" role="img" aria-label="' + esc(texto) + '" data-tip="' + esc(texto) + '">?</span>';
+  }
+
+  /** Lee los campos [name] de un contenedor como objeto. */
+  function leerForm(root) {
+    const o = {};
+    root.querySelectorAll('[name]').forEach(function (i) {
+      if (i.type === 'checkbox') o[i.name] = i.checked;
+      else o[i.name] = i.value.trim();
+    });
+    return o;
+  }
+
+  function opciones(lista, sel, conVacio) {
+    return (conVacio ? '<option value="">— Seleccionar —</option>' : '') + lista.map(function (x) {
+      const v = typeof x === 'object' ? x.v : x, t = typeof x === 'object' ? x.t : x;
+      return '<option value="' + esc(v) + '"' + (String(v) === String(sel) ? ' selected' : '') + '>' + esc(t) + '</option>';
+    }).join('');
+  }
+
+  function usuariosOpts() {
+    return (S.usuarios || []).filter(function (u) { return u.activo; })
+      .map(function (u) { return { v: u.email, t: u.nombre + ' · ' + u.email }; });
+  }
+  function cargarUsuarios(forzar) {
+    if (S.usuarios && !forzar) return Promise.resolve(S.usuarios);
+    return api('listUsuarios').then(function (u) { S.usuarios = u; return u; });
+  }
+
+  function cargarAreas(forzar) {
+    if (S.areas && !forzar) return Promise.resolve(S.areas);
+    return api('listAreas', {}).then(function (a) { S.areas = a; return a; });
+  }
+  function areasOpts() { return (S.areas || []).map(function (a) { return { v: a.id, t: a.nombre }; }); }
+
+  /** Barra de avance: relleno = real, marca vertical = planificado. */
+  function barraAvance(ind) {
+    if (!ind) return '<span class="muted small">Sin línea base</span>';
+    return '<div class="pbar ' + ind.semaforo + '" title="Real ' + pct(ind.realPct, 1) + ' · Plan ' + pct(ind.planPct, 1) + '">' +
+      '<span style="width:' + Math.min(100, ind.realPct * 100).toFixed(1) + '%"></span>' +
+      '<i style="left:' + Math.min(100, ind.planPct * 100).toFixed(1) + '%"></i></div>' +
+      '<div class="small" style="display:flex;justify-content:space-between"><span><b>' + pct(ind.realPct) + '</b> real</span><span class="muted">' + pct(ind.planPct) + ' plan</span></div>';
+  }
+
+  function chipsSemaforo(sem) {
+    return '<span class="chips">' +
+      (sem.rojo ? '<span class="chip rojo">' + sem.rojo + ' atrasado' + (sem.rojo === 1 ? '' : 's') + '</span>' : '') +
+      (sem.amarillo ? '<span class="chip amarillo">' + sem.amarillo + ' en atención</span>' : '') +
+      (sem.verde ? '<span class="chip verde">' + sem.verde + ' en plan</span>' : '') +
+      (sem.sin ? '<span class="chip">' + sem.sin + ' sin línea base</span>' : '') + '</span>';
+  }
+
+  function semaforo(ind) {
+    if (!ind) return '<span class="sem"><i></i>Sin línea base</span>';
+    const t = { verde: 'En plan', amarillo: 'Atención', rojo: 'Atrasado' }[ind.semaforo];
+    return '<span class="sem ' + ind.semaforo + '"><i></i>' + t + ' · ' + pct(ind.realPct) + ' real vs ' + pct(ind.planPct) + ' plan</span>';
+  }
+
+  function crumbs(items) {
+    return '<div class="crumbs">' + items.map(function (it, i) {
+      const last = i === items.length - 1;
+      return (last ? '<span>' + esc(it[0]) + '</span>' : '<a data-go="' + esc(it[1]) + '" data-p=\'' + esc(JSON.stringify(it[2] || {})) + '\'>' + esc(it[0]) + '</a>') +
+        (last ? '' : '<span>›</span>');
+    }).join('') + '</div>';
+  }
+  $view.addEventListener('click', function (e) {
+    const a = e.target.closest('[data-go]');
+    if (a) { e.preventDefault(); go(a.getAttribute('data-go'), JSON.parse(a.getAttribute('data-p') || '{}')); }
+  });
+
+  // ------------------------------------------------------------ navegación
+  const VISTAS = {};
+  /** Pestañas aportadas por los módulos (AppTradicional, AppScrum): 'TIPO.tab' -> fn(body, detalle) */
+  const TAB_RENDER = {};
+  function go(vista, params) {
+    S.vista = vista; S.params = params || {};
+    window.scrollTo(0, 0);
+    try {
+      if (window.google && google.script && google.script.history) {
+        google.script.history.push({ v: vista, p: JSON.stringify(S.params) }, null, vista);
+      }
+    } catch (e) { /* noop */ }
+    render();
+  }
+  function render() {
+    const fn = VISTAS[S.vista] || VISTAS.home;
+    $view.innerHTML = '<div class="skeleton"></div>';
+    Promise.resolve(fn(S.params)).catch(function (e) {
+      $view.innerHTML = '<div class="card empty"><h3>No se pudo cargar</h3><p>' + esc(e.message) + '</p>' +
+        '<button onclick="App.go(\'home\')">Volver al inicio</button></div>';
+    });
+  }
+  if (window.google && google.script && google.script.history) {
+    google.script.history.setChangeHandler(function (e) {
+      if (e.state && e.state.v) { S.vista = e.state.v; S.params = JSON.parse(e.state.p || '{}'); render(); }
+    });
+  }
+
+  // ============================================================ VISTA: inicio
+  VISTAS.home = function () {
+    // En el arranque reutiliza el bootstrap recién cargado; después refresca los contadores.
+    const fuente = S.bootFresco ? Promise.resolve(S.boot) : api('bootstrap');
+    S.bootFresco = false;
+    return fuente.then(function (b) {
+      S.boot = b; S.cat = b.catalogos;
+      const r = b.resumen;
+      $view.innerHTML =
+        '<section class="hero"><h1>MyWay</h1><p style="margin:2px 0 0;font-weight:600;color:var(--primary-2)">Seguimiento de proyectos</p>' +
+        '<p class="muted">Elige el tipo de proyecto con el que quieres trabajar</p></section>' +
+        '<div class="modulos">' +
+          '<button class="modulo scrum" data-go="lista" data-p=\'{"tipo":"SCRUM"}\'>' +
+            '<div class="icono">⟳</div><h2>Scrum</h2>' +
+            '<div class="muted">Historias de usuario, product backlog, sprints, tablero Kanban y seguimiento diario.</div>' +
+            '<div class="cuenta"><b>' + r.SCRUM + '</b> proyecto' + (r.SCRUM === 1 ? '' : 's') + ' activo' + (r.SCRUM === 1 ? '' : 's') + '</div>' +
+          '</button>' +
+          '<button class="modulo trad" data-go="lista" data-p=\'{"tipo":"TRADICIONAL"}\'>' +
+            '<div class="icono">▤</div><h2>Tradicional</h2>' +
+            '<div class="muted">Cronograma de actividades con fechas y pesos, reporte de avance y curva S.</div>' +
+            '<div class="cuenta"><b>' + r.TRADICIONAL + '</b> proyecto' + (r.TRADICIONAL === 1 ? '' : 's') + ' activo' + (r.TRADICIONAL === 1 ? '' : 's') + '</div>' +
+          '</button>' +
+        '</div>' +
+        '<section id="pendientes" style="max-width:860px;margin:24px auto 0"></section>' +
+        '<section id="resumen" style="margin-top:36px"><div class="skeleton"></div></section>' +
+        '<p class="muted small" style="text-align:center;margin-top:28px">Versión ' + esc(b.app.version) + '</p>';
+      renderPendientes();
+      return renderResumen();
+    });
+  };
+
+  // ============================================================ VISTA: lecciones aprendidas (todos los proyectos)
+  VISTAS.lecciones = function (p) {
+    return api('listLecciones', { q: p.q || '' }).then(function (l) {
+      $view.innerHTML = crumbs([['Inicio', 'home'], ['Lecciones aprendidas']]) +
+        '<div class="page-head"><div><h1>Lecciones aprendidas</h1><div class="muted small">De todos los proyectos que puedes ver</div></div>' +
+        '<input type="text" id="qLec" placeholder="Buscar: accesos, proveedor, datos…" value="' + esc(p.q || '') + '" style="max-width:320px"></div>' +
+        (l.length ? l.map(function (x) {
+          return '<div class="card" style="margin-bottom:10px"><div class="small muted">' + esc(x.proyecto) + ' · ' + fmtFecha(x.creado) + (x.categoria ? ' · ' + esc(x.categoria) : '') + '</div>' +
+            '<div style="margin-top:4px"><span class="tag ' + (x.tipo === 'Funcionó bien' ? 'trad' : '') + '" style="' + (x.tipo === 'Funcionó bien' ? '' : 'background:#fef3c7;color:#92400e') + '">' + esc(x.tipo) + '</span> ' + esc(x.descripcion) + '</div>' +
+            (x.recomendacion ? '<div class="small" style="margin-top:4px"><b>Recomendación:</b> ' + esc(x.recomendacion) + '</div>' : '') + '</div>';
+        }).join('') : '<div class="card empty"><h3>' + (p.q ? 'Sin resultados' : 'Aún no hay lecciones') + '</h3><p>Se registran en la pestaña "Cierre y lecciones" de cada proyecto.</p></div>');
+      const q = document.getElementById('qLec');
+      q.onkeydown = function (e) { if (e.key === 'Enter') go('lecciones', { q: q.value.trim() }); };
+    });
+  };
+
+  // ============================================================ LLEVAR A CLAUDE
+  /** Arma el resumen en el servidor, lo copia y abre Claude: cada persona usa su propio Claude (gratuito o de pago). */
+  function llevarAClaude(proyectoId, tipo, eventoId) {
+    api('contextoClaude', { proyectoId: proyectoId, tipo: tipo || 'estado', eventoId: eventoId || '' }).then(function (r) {
+      const titulos = { estado: 'Analizar el proyecto con Claude', retro: 'Analizar la retrospectiva con Claude', historias: 'Redactar historias con Claude' };
+      const m = modal(titulos[tipo || 'estado'],
+        '<p class="small muted" style="margin-top:0">Se copia este texto, se abre Claude en otra pestaña y lo pegas con <b>Ctrl + V</b>. Funciona con tu cuenta de Claude, también la gratuita.' +
+          (tipo === 'historias' ? ' Reemplaza <b>[pega aquí el texto]</b> por el requerimiento, acta o correo.' : '') + '</p>' +
+        '<textarea id="txtClaude" rows="12" style="font-size:12px;font-family:ui-monospace,Consolas,monospace">' + esc(r.texto) + '</textarea>',
+        { okText: 'Copiar y abrir Claude', onOk: function (root) {
+            const t = root.querySelector('#txtClaude');
+            const abrir = function () { window.open('https://claude.ai/new', '_blank', 'noopener'); toast('Texto copiado: pégalo en Claude (Ctrl + V)', 'ok'); };
+            if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(t.value).then(abrir, function () { t.select(); document.execCommand('copy'); abrir(); });
+            t.select(); document.execCommand('copy'); abrir();
+          } });
+      return m;
+    }).catch(err);
+  }
+
+  // ============================================================ VISTA: conector de Claude
+  VISTAS.conector = function () {
+    return api('conectorEstado', {}).then(function (c) {
+      const pasos = '<ol style="margin:8px 0 0 18px;padding:0;line-height:1.8">' +
+        '<li>Genera tu dirección personal con el botón de abajo y cópiala (solo se muestra una vez).</li>' +
+        '<li>En Claude (web o escritorio): <b>Personalizar → Conectores</b>, botón <b>+</b> → <b>Agregar conector personalizado</b>.</li>' +
+        '<li>Ponle de nombre <b>MyWay</b>, pega la dirección y guarda.</li>' +
+        '<li>En una conversación, activa el conector y pregunta, por ejemplo: <i>"¿Qué me toca hoy?"</i>, <i>"¿Cómo va SAI-WEB y por qué está atrasado?"</i> o <i>"Registra mi daily: …"</i>.</li></ol>' +
+        '<p class="small muted" style="margin:8px 0 0">El plan gratuito de Claude permite un conector personalizado. Claude solo ve y hace lo que tú puedes ver y hacer en esta app, y pide tu confirmación antes de registrar o mover algo.</p>';
+      $view.innerHTML = crumbs([['Inicio', 'home'], ['Conector de Claude']]) +
+        '<div class="page-head"><div><h1>Conecta tu Claude a tus proyectos</h1><div class="muted small">Consulta y actualiza tus proyectos conversando con Claude</div></div></div>' +
+        (!c.activo || !c.url ? '<div class="diag amarillo"><h2>El conector aún no está activo</h2><div>' + (c.admin ? 'Actívalo en Ajustes → Parámetros → Conector de Claude, con la dirección del servidor en Coolify.' : 'Pídeselo al administrador del sistema.') + '</div></div>' : '') +
+        '<div class="card" style="margin-bottom:16px"><h3>Cómo se conecta</h3>' + pasos +
+          (c.activo && c.url ? '<div class="btn-row" style="margin-top:14px"><button class="primary" id="btnLlave">Generar mi dirección personal</button></div>' : '') + '</div>' +
+        '<div class="card" style="margin-bottom:16px"><h3 style="margin-bottom:8px">Mis llaves</h3>' +
+          (c.llaves.length ? c.llaves.map(function (k) {
+            return '<div class="pend"><div><b>' + esc(k.nombre) + '</b> <span class="small muted">' + esc(k.prefijo) + '…</span><div class="small muted">Creada ' + fmtFecha(k.creado) + ' · ' +
+              (k.vencida ? '<span style="color:var(--rojo)">venció el ' + fmtFecha(k.vence) + '</span>' : 'vence el ' + fmtFecha(k.vence)) + ' · ' +
+              (k.ultimoUso ? 'último uso ' + fmtFecha(k.ultimoUso) + ' (' + k.usos + ' consultas)' : 'sin uso todavía') + '</div></div><div></div><div></div>' +
+              '<button class="danger" data-revocar="' + esc(k.id) + '">Revocar</button></div>';
+          }).join('') : '<p class="muted small">No tienes llaves activas.</p>') + '</div>' +
+        (c.admin && !window.MYWAY_SERVER ? '<details class="seccion"><summary>Administración del servidor<span class="muted">' + (c.tieneSecreto ? 'Secreto generado' : 'Falta generar el secreto') + '</span></summary><div class="cuerpo">' +
+          '<p class="small">El servidor en Coolify necesita dos variables: <b>APPS_SCRIPT_URL</b> (la URL /exec de la implementación pública) y <b>CONECTOR_SECRETO</b>. ' +
+          'Generar un secreto nuevo desconecta al servidor hasta que actualices la variable en Coolify.</p>' +
+          '<button id="btnSecreto">' + (c.tieneSecreto ? 'Renovar secreto del servidor' : 'Generar secreto del servidor') + '</button></div></details>' : '');
+      const b = document.getElementById('btnLlave');
+      if (b) b.onclick = function () {
+        modal('Nueva dirección personal', '<label>Nombre para reconocerla</label><input type="text" name="nombre" maxlength="60" value="Mi Claude" placeholder="Por ejemplo: Claude de escritorio">',
+          { okText: 'Generar', onOk: function (root) {
+              return api('conectorCrearLlave', { nombre: leerForm(root).nombre }).then(function (r) {
+                go('conector');
+                mostrarSecreto('Tu dirección personal', 'Cópiala ahora y pégala en Claude como conector personalizado. <b>No se volverá a mostrar</b> y no la compartas: quien la tenga actúa como tú.', r.urlConector);
+              });
+            } });
+      };
+      $view.querySelectorAll('[data-revocar]').forEach(function (x) {
+        x.onclick = function () {
+          modal('Revocar llave', '<p>Claude dejará de acceder con esta dirección. Puedes generar otra cuando quieras.</p>', {
+            okText: 'Revocar', onOk: function () { return api('conectorRevocarLlave', { id: x.getAttribute('data-revocar') }).then(function () { toast('Llave revocada', 'ok'); go('conector'); }); } });
+        };
+      });
+      const bs = document.getElementById('btnSecreto');
+      if (bs) bs.onclick = function () {
+        modal(c.tieneSecreto ? 'Renovar secreto' : 'Generar secreto', '<p>' + (c.tieneSecreto ? 'El secreto actual dejará de funcionar. ' : '') + 'Copia el nuevo secreto en la variable <b>CONECTOR_SECRETO</b> de Coolify y vuelve a desplegar.</p>', {
+          okText: 'Generar', onOk: function () { return api('conectorGenerarSecreto', {}).then(function (r) { go('conector'); mostrarSecreto('Secreto del servidor', 'Pégalo en Coolify como <b>CONECTOR_SECRETO</b>. No se volverá a mostrar.', r.secreto); }); } });
+      };
+    });
+  };
+
+  function mostrarSecreto(titulo, texto, valor) {
+    const m = modal(titulo, '<p>' + texto + '</p><div style="display:flex;gap:8px"><input type="text" readonly id="valSecreto" value="' + esc(valor) + '" style="font-family:ui-monospace,Consolas,monospace;font-size:12px"><button class="primary" id="btnCopiarS">Copiar</button></div>', {});
+    m.querySelector('#btnCopiarS').onclick = function () {
+      const i = m.querySelector('#valSecreto'); i.select();
+      (navigator.clipboard ? navigator.clipboard.writeText(valor) : Promise.reject()).catch(function () { document.execCommand('copy'); }).then(function () { toast('Copiado', 'ok'); });
+    };
+  }
+
+  // ============================================================ VISTA: aprobaciones pendientes
+  VISTAS.aprobaciones = function () {
+    return api('misAprobaciones', {}).then(function (l) {
+      $view.innerHTML = crumbs([['Inicio', 'home'], ['Aprobaciones pendientes']]) +
+        '<div class="page-head"><h1>Aprobaciones pendientes</h1></div>' +
+        (l.length ? l.map(function (a) {
+          return '<div class="card" style="margin-bottom:12px"><div class="page-head" style="margin-bottom:6px"><div><h3>' + esc(a.proyecto) + ' · línea base v' + a.version + '</h3>' +
+            '<div class="muted small">Solicitó ' + esc(a.solicitante) + ' el ' + fmtFecha(a.fecha) + ' · cambio de ' + esc(String(a.tipoCambio).toLowerCase()) +
+            ' · fecha fin ' + (a.diasImpacto > 0 ? '+' : '') + a.diasImpacto + ' días hábiles' + (a.escalado ? ' · <b>escalado al área</b>' : '') + '</div></div>' +
+            '<button class="primary" data-go="proyecto" data-p=\'' + esc(JSON.stringify({ id: a.proyectoId, tab: 'lineaBase' })) + '\'>Revisar y decidir</button></div>' +
+            '<p style="margin:6px 0 0">' + esc(a.justificacion) + '</p></div>';
+        }).join('') : '<div class="card empty"><h3>No tienes aprobaciones pendientes</h3></div>');
+    });
+  };
+
+  // ============================================================ lo que te toca hoy
+  function renderPendientes() {
+    const box = document.getElementById('pendientes');
+    if (!box) return;
+    api('misPendientes', {}).then(function (p) {
+      p.incidencias = p.incidencias || []; p.riesgos = p.riesgos || [];
+      const sc = p.scrum || { daily: [], acuerdos: [], borradores: [], historias: [] };
+      const irA = function (pid, tab, txt, primario) {
+        return '<button' + (primario ? ' class="primary"' : '') + ' data-go="proyecto" data-p=\'' + esc(JSON.stringify({ id: pid, tab: tab })) + '\'>' + txt + '</button>';
+      };
+      const filaScrum = sc.daily.map(function (x) {
+          return '<div class="pend"><div><b>Registrar tu daily</b> · ' + esc(x.proyecto) + '<div class="small muted">' + esc(x.sprint) + ' · toma un minuto</div></div><div></div><div></div>' + irA(x.proyectoId, 'daily', 'Registrar', true) + '</div>';
+        }).join('') + sc.historias.map(function (h) {
+          return '<div class="pend"><div><b>' + esc(h.titulo) + '</b><div class="small muted">' + esc(h.proyecto) + ' · ' + esc(h.estado) + ' · ' +
+            (h.vencida ? '<span style="color:var(--rojo)">comprometida al ' + fmtFecha(h.fechaFinPlan) + '</span>' : 'vence hoy') + '</div></div><div></div><div></div>' + irA(h.proyectoId, 'tablero', 'Ver tablero') + '</div>';
+        }).join('') + sc.acuerdos.map(function (a) {
+          return '<div class="pend"><div><b>Acuerdo:</b> ' + esc(a.descripcion) + '<div class="small muted">' + esc(a.proyecto) +
+            (a.fechaLimite ? ' · ' + (a.vencido ? '<span style="color:var(--rojo)">venció el ' + fmtFecha(a.fechaLimite) + '</span>' : 'hasta ' + fmtFecha(a.fechaLimite)) : '') + '</div></div><div></div><div></div>' + irA(a.proyectoId, 'eventos', 'Ver') + '</div>';
+        }).join('') + sc.borradores.map(function (b) {
+          return '<div class="pend"><div><b>' + b.cantidad + ' historia(s) por aprobar</b> · ' + esc(b.proyecto) + '<div class="small muted">Propuestas del equipo en el backlog</div></div><div></div><div></div>' + irA(b.proyectoId, 'backlog', 'Revisar') + '</div>';
+        }).join('');
+      if (!p.actividades.length && !p.aprobaciones.length && !p.incidencias.length && !p.riesgos.length && !filaScrum) { box.innerHTML = ''; return; }
+      box.innerHTML = '<div class="card"><h3 style="margin-bottom:6px">Lo que te toca hoy</h3>' + filaScrum +
+        p.aprobaciones.map(function (a) {
+          return '<div class="pend"><div><b>Aprobar cambio</b> · ' + esc(a.proyecto) + '<div class="small muted">Fecha fin ' + (a.diasImpacto > 0 ? '+' : '') + a.diasImpacto +
+            ' días hábiles · solicitó ' + esc(a.solicitante) + '</div></div><div></div><div></div>' +
+            '<button class="primary" data-go="proyecto" data-p=\'' + esc(JSON.stringify({ id: a.proyectoId, tab: 'lineaBase' })) + '\'>Revisar</button></div>';
+        }).join('') +
+        p.incidencias.map(function (i) {
+          return '<div class="pend"><div><b>Incidencia:</b> ' + esc(i.titulo) + '<div class="small muted">' + esc(i.proyecto) + ' · prioridad ' + esc(String(i.prioridad).toLowerCase()) +
+            (i.fechaLimite ? ' · ' + (i.vencida ? '<span style="color:var(--rojo)">venció el ' + fmtFecha(i.fechaLimite) + '</span>' : 'hasta ' + fmtFecha(i.fechaLimite)) : '') + '</div></div><div></div><div></div>' +
+            '<button data-go="proyecto" data-p=\'' + esc(JSON.stringify({ id: i.proyectoId, tab: 'control' })) + '\'>Ver</button></div>';
+        }).join('') +
+        p.riesgos.map(function (r) {
+          return '<div class="pend"><div><b>Revisar riesgo:</b> ' + esc(r.titulo) + '<div class="small muted">' + esc(r.proyecto) + ' · revisión ' + fmtFecha(r.fechaRevision) + '</div></div><div></div><div></div>' +
+            '<button data-go="proyecto" data-p=\'' + esc(JSON.stringify({ id: r.proyectoId, tab: 'control' })) + '\'>Ver</button></div>';
+        }).join('') +
+        p.actividades.map(function (a) {
+          return '<div class="pend" data-act="' + esc(a.id) + '"><div><b>' + esc(a.nombre) + '</b>' +
+            '<div class="small muted">' + esc(a.proyecto) + ' · ' + (a.atrasada ? '<span style="color:var(--amarillo)">debería ir en ' + Math.round(a.esperado * 100) + '%</span>'
+              : 'sin reporte hace ' + a.diasSinReporte + ' días') + '</div></div>' +
+            '<div class="pbar-wrap"><div class="pbar ' + (a.atrasada ? 'amarillo' : 'verde') + '"><span style="width:' + a.avance + '%"></span><i style="left:' + Math.min(100, a.esperado * 100) + '%"></i></div>' +
+              '<div class="small">' + a.avance + '% actual</div></div>' +
+            '<input type="number" min="0" max="100" step="5" value="' + a.avance + '" aria-label="Nuevo avance de ' + esc(a.nombre) + '">' +
+            '<button class="primary">Guardar</button></div>';
+        }).join('') +
+        (p.total > p.actividades.length ? '<div class="small muted" style="margin-top:8px">y ' + (p.total - p.actividades.length) + ' actividad(es) más en tus proyectos.</div>' : '') +
+        '</div>';
+      box.querySelectorAll('[data-act]').forEach(function (row) {
+        const inp = row.querySelector('input'), btn = row.querySelector('button');
+        const enviar = function () {
+          const v = inp.value.trim();
+          if (v === '' || Number(v) < 0 || Number(v) > 100) { inp.classList.add('invalido'); inp.focus(); return; }
+          inp.classList.remove('invalido');
+          btn.disabled = true; btn.textContent = 'Guardando…';
+          window.App.reportar({ actividadId: row.getAttribute('data-act'), avancePct: v },
+            function () { toast('Avance registrado', 'ok'); renderPendientes(); renderResumen(); },
+            function () { btn.disabled = false; btn.textContent = 'Guardar'; });
+        };
+        btn.onclick = enviar;
+        inp.onkeydown = function (e) { if (e.key === 'Enter') enviar(); };
+      });
+    }).catch(function () { box.innerHTML = ''; });
+  }
+
+  // ============================================================ resumen de proyectos por área
+  function renderResumen() {
+    const box = document.getElementById('resumen');
+    if (!box) return;
+    return Promise.all([api('resumenPortafolio', S.filtros), cargarAreas()]).then(function (res) {
+      const r = res[0], f = S.filtros, t = r.total;
+      const areaOpts = [{ v: '', t: 'Todas las áreas' }].concat(areasOpts(), [{ v: '_SIN', t: 'Sin área asignada' }]);
+      box.innerHTML =
+        '<div class="page-head" style="margin-bottom:14px"><div><h2>Resumen de proyectos por área</h2>' +
+          '<div class="muted small">Corte ' + fmtFecha(r.hoy) + ayuda('La barra muestra el avance real; la marca vertical, dónde debería estar según el plan. Haz clic en un proyecto para ver su detalle.') + '</div></div>' +
+          '<div class="btn-row">' +
+            '<select id="fTipo" style="width:150px">' + opciones([{ v: '', t: 'Todos los tipos' }, { v: 'SCRUM', t: 'Scrum' }, { v: 'TRADICIONAL', t: 'Tradicional' }], f.tipo) + '</select>' +
+            '<select id="fArea" style="width:200px">' + opciones(areaOpts, f.areaId) + '</select>' +
+            '<select id="fEstado" style="width:170px">' + opciones([{ v: 'ACTIVOS', t: 'Activos y pausados' }, { v: 'TODOS', t: 'Todos (sin archivados)' },
+              { v: 'Cerrado', t: 'Solo cerrados' }, { v: 'Archivado', t: 'Solo archivados' }], f.estado) + '</select>' +
+            '<button id="btnCsv">Exportar CSV</button>' +
+          '</div></div>' +
+        '<div class="kpis">' +
+          kpi('Proyectos', t.proyectos, '') +
+          kpi('Avance real', t.realPct == null ? '—' : pct(t.realPct), t.planPct == null ? '' : 'plan ' + pct(t.planPct)) +
+          '<div class="kpi"><div class="muted small">Estado</div><div style="margin-top:6px">' + chipsSemaforo(t.semaforos) + '</div></div>' +
+        '</div>' +
+        (r.grupos.length ? r.grupos.map(tarjetaArea).join('') :
+          '<div class="card empty"><h3>No hay proyectos con estos filtros</h3></div>');
+
+      ['fTipo', 'fArea', 'fEstado'].forEach(function (id) {
+        document.getElementById(id).onchange = function () {
+          S.filtros = { tipo: document.getElementById('fTipo').value, areaId: document.getElementById('fArea').value, estado: document.getElementById('fEstado').value };
+          renderResumen();
+        };
+      });
+      box.querySelectorAll('[data-area]').forEach(function (h) {
+        h.onclick = function () {
+          const id = h.getAttribute('data-area');
+          S.abiertas[id] = !(S.abiertas[id] !== false);
+          h.parentNode.classList.toggle('cerrada', S.abiertas[id] === false);
+        };
+      });
+      document.getElementById('btnCsv').onclick = function () { exportarCsv(r); };
+    });
+  }
+
+  function kpi(titulo, valor, sub) {
+    return '<div class="kpi"><div class="muted small">' + esc(titulo) + '</div><div class="kpi-v">' + esc(valor) + '</div>' +
+      '<div class="muted small">' + esc(sub) + '</div></div>';
+  }
+
+  function tarjetaArea(g) {
+    const a = g.agregado;
+    const cerrada = S.abiertas[g.id] === false;
+    return '<div class="card area' + (cerrada ? ' cerrada' : '') + '">' +
+      '<div class="area-head" data-area="' + esc(g.id) + '">' +
+        '<div class="area-tit"><span class="caret">▾</span><div><h3>' + esc(g.nombre) + '</h3>' +
+          '<div class="muted small">' + a.proyectos + ' proyecto' + (a.proyectos === 1 ? '' : 's') + (g.responsable ? ' · Responsable: ' + esc(g.responsable) : '') + '</div></div></div>' +
+        '<div class="area-av">' + (a.realPct == null ? '<span class="muted small">Sin línea base</span>' :
+          barraAvance({ realPct: a.realPct, planPct: a.planPct, semaforo: a.semaforo })) + '</div>' +
+        '<div>' + chipsSemaforo(a.semaforos) + '</div>' +
+      '</div>' +
+      '<div class="area-body table-wrap"><table><thead><tr>' +
+        '<th>Proyecto</th><th style="min-width:180px">Avance real vs. plan</th><th>Estado</th><th>Fin</th></tr></thead><tbody>' +
+        g.proyectos.map(function (x) {
+          const ind = x.indicadores;
+          return '<tr class="fila" data-go="proyecto" data-p=\'' + esc(JSON.stringify({ id: x.id })) + '\' title="Tiempo transcurrido: ' + x.diasHabilesTranscurridos + ' de ' + x.diasHabilesTotales + ' días hábiles">' +
+            '<td><b>' + esc(x.nombre) + '</b>' + (x.estado !== 'Activo' ? ' <span class="tag gris">' + esc(x.estado) + '</span>' : '') +
+              '<div class="muted small">' + tipoNombre(x.tipo) + ' · ' + esc(x.responsable) + '</div></td>' +
+            '<td>' + barraAvance(ind) + '</td>' +
+            '<td>' + (ind ? '<span class="sem ' + ind.semaforo + '"><i></i>' + (ind.desfasePct > 0 ? pct(ind.desfasePct) + ' de atraso' : 'En plan') + '</span>' : '<span class="muted small">Sin línea base</span>') +
+              (x.vencido ? '<div class="small" style="color:var(--rojo)">Plazo vencido</div>' : '') + '</td>' +
+            '<td class="small">' + fmtFecha(x.fechaFinPlan) + '</td></tr>';
+        }).join('') +
+      '</tbody></table></div></div>';
+  }
+
+  function exportarCsv(r) {
+    const cols = ['Área', 'ID', 'Proyecto', 'Tipo', 'Responsable', 'Estado', 'Inicio', 'Fin planificado',
+      'Avance planificado %', 'Avance real %', 'Desfase %', 'Semáforo', 'Días hábiles transcurridos', 'Días hábiles totales', 'Tiempo transcurrido %'];
+    const n = function (x) { return x == null ? '' : String(Math.round(x * 1000) / 10).replace('.', ','); };
+    const filas = [cols];
+    r.grupos.forEach(function (g) {
+      g.proyectos.forEach(function (x) {
+        const i = x.indicadores;
+        filas.push([g.nombre, x.id, x.nombre, tipoNombre(x.tipo), x.responsable, x.estado, x.fechaInicio, x.fechaFinPlan,
+          n(i && i.planPct), n(i && i.realPct), n(i && i.desfasePct), i ? i.semaforo : 'sin línea base',
+          x.diasHabilesTranscurridos, x.diasHabilesTotales, n(x.tiempoPct)]);
+      });
+    });
+    const csv = '\ufeff' + filas.map(function (f) {
+      return f.map(function (v) { v = String(v == null ? '' : v); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(';');
+    }).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = 'resumen-proyectos-' + r.hoy + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    toast('CSV generado', 'ok');
+  }
+
+  // ============================================================ VISTA: lista de proyectos
+  VISTAS.lista = function (p) {
+    const tipo = p.tipo || 'SCRUM';
+    return api('listProyectos', { tipo: tipo, incluirArchivados: !!p.archivados }).then(function (lista) {
+      const titulo = 'Proyectos ' + tipoNombre(tipo);
+      $view.innerHTML =
+        crumbs([['Inicio', 'home'], [titulo]]) +
+        '<div class="page-head"><div><h1>' + esc(titulo) + '</h1>' +
+          '<div class="muted">' + lista.length + ' proyecto' + (lista.length === 1 ? '' : 's') + '</div></div>' +
+          '<div class="btn-row">' +
+            '<input type="text" id="buscar" placeholder="Buscar proyecto…" style="width:220px">' +
+            '<label class="check"><input type="checkbox" id="verArch"' + (p.archivados ? ' checked' : '') + '> Ver archivados</label>' +
+            '<button class="primary" id="btnNuevo">+ Nuevo proyecto</button>' +
+          '</div></div>' +
+        (lista.length ? '<div class="grid" id="gridP">' + lista.map(tarjetaProyecto).join('') + '</div>' :
+          '<div class="card empty"><h3>Aún no hay proyectos ' + esc(tipoNombre(tipo)) + '</h3>' +
+          '<p>Crea el primero con el botón “Nuevo proyecto”.</p></div>');
+      document.getElementById('btnNuevo').onclick = function () { go('formProyecto', { tipo: tipo }); };
+      document.getElementById('verArch').onchange = function (e) { go('lista', { tipo: tipo, archivados: e.target.checked }); };
+      document.getElementById('buscar').oninput = function (e) {
+        const q = e.target.value.toLowerCase();
+        document.querySelectorAll('#gridP .proy').forEach(function (c) {
+          c.style.display = c.getAttribute('data-n').indexOf(q) >= 0 ? '' : 'none';
+        });
+      };
+    });
+  };
+
+  function tarjetaProyecto(x) {
+    const avTiempo = x.diasHabilesTotales ? x.diasHabilesTranscurridos / x.diasHabilesTotales : 0;
+    return '<div class="card proy" data-go="proyecto" data-p=\'' + esc(JSON.stringify({ id: x.id })) + '\' data-n="' + esc((x.nombre + ' ' + x.responsable).toLowerCase()) + '">' +
+      '<div class="top"><div><h3>' + esc(x.nombre) + '</h3><div class="muted small">' + esc(x.id) + ' · ' + esc(x.area || 'Sin área') + ' · ' + esc(x.responsable) + '</div></div>' +
+      '<span class="tag ' + (x.estado === 'Activo' ? tipoClase(x.tipo) : 'gris') + '">' + esc(x.estado) + '</span></div>' +
+      semaforo(x.indicadores) +
+      '<div><div class="small muted" style="display:flex;justify-content:space-between"><span>Tiempo transcurrido</span><span>' +
+        x.diasHabilesTranscurridos + ' / ' + x.diasHabilesTotales + ' días hábiles</span></div>' +
+        '<div class="bar"><span style="width:' + Math.min(100, avTiempo * 100).toFixed(1) + '%"></span></div></div>' +
+      '<div class="meta"><span>📅 ' + fmtFecha(x.fechaInicio) + ' → ' + fmtFecha(x.fechaFinPlan) + '</span>' +
+        '<span>👥 ' + x.miembros + ' miembro' + (x.miembros === 1 ? '' : 's') + '</span>' +
+        (x.miRol ? '<span>Mi rol: ' + esc(x.miRol) + '</span>' : '') + '</div>' +
+    '</div>';
+  }
+
+  // ============================================================ VISTA: formulario de proyecto
+  VISTAS.formProyecto = function (p) {
+    const editar = !!p.id;
+    const cargar = editar ? api('getProyecto', { id: p.id }) : Promise.resolve(null);
+    return Promise.all([cargar, cargarUsuarios(), cargarAreas()]).then(function (res) {
+      const det = res[0];
+      const pr = det ? det.proyecto : {
+        tipo: p.tipo, diasHabiles: S.boot.defectos.diasHabiles, usaFeriados: true, duracionSprintDias: S.boot.defectos.duracionSprint,
+        umbralAmarillo: S.boot.defectos.umbralAmarillo, umbralRojo: S.boot.defectos.umbralRojo, estado: 'Activo', responsableEmail: S.boot.usuario.email,
+        fechaInicio: S.boot.app.hoy
+      };
+      const tipo = pr.tipo;
+      const esScrum = tipo === 'SCRUM';
+      const bloqueado = !!pr.lineaBaseVigente; // con línea base, las fechas cambian solo por control de cambios
+      const dias = String(pr.diasHabiles || '').split(',');
+      const titulo = editar ? 'Configurar proyecto' : 'Nuevo proyecto ' + tipoNombre(tipo);
+      $view.innerHTML =
+        crumbs([['Inicio', 'home'], ['Proyectos ' + tipoNombre(tipo), 'lista', { tipo: tipo }]].concat(
+          editar ? [[pr.nombre, 'proyecto', { id: pr.id }], ['Configuración']] : [[titulo]])) +
+        '<div class="page-head"><h1>' + esc(titulo) + '</h1><span class="tag ' + tipoClase(tipo) + '">' + tipoNombre(tipo) + '</span></div>' +
+        '<div class="card"><div id="fp"><div class="form">' +
+          '<div class="full"><label>Nombre del proyecto *</label><input type="text" name="nombre" maxlength="150" required value="' + esc(pr.nombre) + '"></div>' +
+          '<div class="full"><label>' + (esScrum ? 'Objetivo del producto (Product Goal)' : 'Objetivo del proyecto') + '</label>' +
+            '<textarea name="objetivo" maxlength="1000" placeholder="Qué se quiere lograr, en una o dos frases">' + esc(pr.objetivo) + '</textarea></div>' +
+          '<div><label>' + (esScrum ? 'Product Owner *' : 'Jefe de proyecto *') + '</label><select name="responsableEmail" required>' + opciones(usuariosOpts(), pr.responsableEmail, true) + '</select></div>' +
+          '<div><label>Área</label><select name="areaId">' + opciones(areasOpts(), pr.areaId, true) + '</select></div>' +
+          '<div><label>Fecha de inicio *</label><input type="date" name="fechaInicio" required value="' + esc(pr.fechaInicio) + '"' + (bloqueado ? ' disabled' : '') + '></div>' +
+          '<div><label>Fecha fin planificada *' + (bloqueado ? ayuda('Este proyecto tiene línea base: la fecha fin se cambia solicitando una nueva versión en "Línea base y cambios".') : '') + '</label>' +
+            '<input type="date" name="fechaFinPlan" required data-despues="fechaInicio" value="' + esc(pr.fechaFinPlan) + '"' + (bloqueado ? ' disabled' : '') + '>' +
+            '<div class="hint" id="hintDias"></div></div>' +
+          '<div class="full"><label>Días hábiles *</label><div class="dias" id="dias">' +
+            S.cat.diasSemana.map(function (d) {
+              const on = dias.indexOf(String(d.n)) >= 0;
+              return '<label class="' + (on ? 'on' : '') + '"><input type="checkbox" value="' + d.n + '"' + (on ? ' checked' : '') + '>' + esc(d.nombre.substring(0, 3)) + '</label>';
+            }).join('') +
+            '<label class="check" style="border:none;margin-left:8px"><input type="checkbox" name="usaFeriados"' + (pr.usaFeriados !== false ? ' checked' : '') + '> Descontar feriados</label></div></div>' +
+          (esScrum ? '<div><label>Duración del sprint (días hábiles) *' + ayuda('Recomendado: 5 (una semana) a 10 (dos semanas).') + '</label><input type="number" name="duracionSprintDias" min="1" max="30" required value="' + esc(pr.duracionSprintDias) + '"></div>' +
+            '<div><label>Scrum Master</label><select name="facilitadorEmail">' + opciones(usuariosOpts(), pr.facilitadorEmail, true) + '</select></div>' : '') +
+        '</div>' +
+        '<details class="seccion" style="margin-top:18px"' + (pr.modRiesgos || pr.modCostos ? ' open' : '') + '><summary>Módulos opcionales<span class="muted">Actívalos solo si el proyecto los necesita</span></summary><div class="cuerpo"><div class="form">' +
+          '<div class="full"><label class="check"><input type="checkbox" name="modRiesgos"' + (pr.modRiesgos ? ' checked' : '') + '> <b>Riesgos</b>: registrar riesgos antes de que ocurran (probabilidad, impacto y respuesta)</label></div>' +
+          '<div class="full"><label class="check"><input type="checkbox" name="modCostos"' + (pr.modCostos ? ' checked' : '') + '> <b>Costos</b>: presupuesto, gastos reales y valor ganado (índice de costo)</label></div>' +
+          '<div><label>Moneda</label><select name="moneda">' + opciones(['Bs', 'USD'], pr.moneda || 'Bs') + '</select></div>' +
+          '<div><label>Presupuesto total (opcional)' + ayuda('Si no asignas presupuesto a cada actividad, este total se reparte según el peso de las actividades.') + '</label>' +
+            '<input type="number" name="presupuestoTotal" min="0" step="0.01" value="' + esc(pr.presupuestoTotal) + '"></div>' +
+          '<div class="full hint">Incidencias, lecciones aprendidas y cierre siempre están disponibles, pero no son obligatorios.</div>' +
+        '</div></div></details>' +
+        '<details class="seccion" style="margin-top:12px"><summary>Opciones avanzadas<span class="muted">Estado, descripción, semáforo y gestión de cambios</span></summary><div class="cuerpo"><div class="form">' +
+          '<div><label>Estado</label><select name="estado">' + opciones(S.cat.estadosProyecto.filter(function (e) { return e !== 'Cerrado' || pr.estado === 'Cerrado'; }), pr.estado) + '</select>' +
+            '<div class="hint">Para cerrar el proyecto usa la pestaña "Cierre y lecciones".</div></div><div></div>' +
+          '<div class="full"><label>Descripción</label><textarea name="descripcion" maxlength="2000">' + esc(pr.descripcion) + '</textarea></div>' +
+          '<div><label>Amarillo si el atraso supera (%)' + ayuda('Desfase = (planificado − real) ÷ planificado.') + '</label><input type="number" name="umbralAmarillo" min="1" max="98" required value="' + Math.round(pr.umbralAmarillo * 100) + '"></div>' +
+          '<div><label>Rojo si el atraso supera (%)</label><input type="number" name="umbralRojo" min="2" max="99" required value="' + Math.round(pr.umbralRojo * 100) + '"></div>' +
+          '<div><label>Escalar cambios de más de (días hábiles)' + ayuda('Vacío = valor general (' + S.boot.defectos.escalamientoDias + ' días). Un cambio que mueva la fecha fin más que esto lo aprueba el responsable del área.') + '</label>' +
+            '<input type="number" name="escalamientoDias" min="0" max="365" placeholder="' + S.boot.defectos.escalamientoDias + '" value="' + esc(pr.escalamientoDias) + '"></div>' +
+          '<div><label>o de más del (% de la duración)</label><input type="number" name="escalamientoPct" min="0" max="99" placeholder="' + Math.round(S.boot.defectos.escalamientoPct * 100) + '" value="' + (pr.escalamientoPct === '' || pr.escalamientoPct == null ? '' : Math.round(pr.escalamientoPct * 100)) + '"></div>' +
+        '</div></div></details>' +
+        '<details class="seccion" style="margin-top:12px"' + (pr.chatWebhook ? ' open' : '') + '><summary>Google Chat<span class="muted">Avisos del proyecto en un espacio de Chat</span></summary><div class="cuerpo"><div class="form">' +
+          '<div class="full"><label>Webhook del espacio' + ayuda('En Google Chat abre el espacio del proyecto → nombre del espacio → Apps e integraciones → Webhooks → Agregar webhook. Copia la URL aquí.') + '</label>' +
+            '<input type="url" name="chatWebhook" maxlength="500" placeholder="https://chat.googleapis.com/v1/spaces/…" value="' + esc(pr.chatWebhook) + '"></div>' +
+          '<div class="full hint">Se avisa: inicio y cierre de sprints, cambios de alcance, impedimentos del daily, quién no registró el daily y solicitudes de cambio de línea base.' +
+            (pr.chatWebhook ? ' <a href="#" id="lnkProbarChat">Enviar mensaje de prueba</a>' : '') + '</div>' +
+        '</div></div></details></div>' +
+        '<div class="btn-row" style="margin-top:20px;justify-content:flex-end">' +
+          '<button id="btnCancel">Cancelar</button><button class="primary" id="btnSave">' + (editar ? 'Guardar cambios' : 'Crear proyecto') + '</button></div></div>';
+
+      const fp = document.getElementById('fp');
+      const diasSel = function () {
+        return Array.prototype.map.call(fp.querySelectorAll('#dias input:checked'), function (i) { return i.value; }).join(',');
+      };
+      const actualizarDias = debounce(function () {
+        const f = leerForm(fp);
+        const h = document.getElementById('hintDias');
+        if (!f.fechaInicio || !f.fechaFinPlan) { h.textContent = ''; return; }
+        api('calcularDiasHabiles', { id: pr.id, fechaInicio: f.fechaInicio, fechaFinPlan: f.fechaFinPlan, diasHabiles: diasSel(), usaFeriados: f.usaFeriados })
+          .then(function (r) { h.textContent = r.dias + ' días hábiles en el rango.'; }).catch(function () { h.textContent = ''; });
+      }, 400);
+      fp.querySelectorAll('#dias input').forEach(function (i) {
+        i.onchange = function () { i.parentNode.classList.toggle('on', i.checked); actualizarDias(); };
+      });
+      fp.querySelectorAll('[name=fechaInicio],[name=fechaFinPlan],[name=usaFeriados]').forEach(function (i) { i.onchange = actualizarDias; });
+      actualizarDias();
+
+      const lpc = document.getElementById('lnkProbarChat');
+      if (lpc) lpc.onclick = function (e) { e.preventDefault(); api('probarChat', { proyectoId: pr.id }).then(function () { toast('Mensaje enviado a Google Chat', 'ok'); }).catch(err); };
+      document.getElementById('btnCancel').onclick = function () {
+        editar ? go('proyecto', { id: pr.id }) : go('lista', { tipo: tipo });
+      };
+      document.getElementById('btnSave').onclick = function () {
+        if (!validarCampos(fp)) return;
+        if (!diasSel()) return toast('Selecciona al menos un día hábil.', 'error');
+        const f = leerForm(fp);
+        f.id = pr.id || ''; f.tipo = tipo; f.diasHabiles = diasSel();
+        f.actualizado = pr.actualizado || ''; f.creado = pr.creado || '';
+        if (bloqueado) { f.fechaInicio = pr.fechaInicio; f.fechaFinPlan = pr.fechaFinPlan; }
+        if (Number(f.umbralAmarillo) >= Number(f.umbralRojo)) return toast('El umbral amarillo debe ser menor que el rojo.', 'error');
+        f.umbralAmarillo = Number(f.umbralAmarillo) / 100; f.umbralRojo = Number(f.umbralRojo) / 100;
+        f.escalamientoPct = f.escalamientoPct === '' ? '' : Number(f.escalamientoPct) / 100;
+        this.disabled = true;
+        const btn = this;
+        api('saveProyecto', { proyecto: f }).then(function (r) {
+          toast(editar ? 'Proyecto actualizado' : 'Proyecto creado', 'ok');
+          go('proyecto', { id: r.id });
+        }).catch(function (e) { btn.disabled = false; err(e); });
+      };
+    });
+  };
+
+  // ============================================================ VISTA: detalle del proyecto
+  /** Pestañas por tipo. Las de módulos opcionales solo aparecen si el proyecto los activó. */
+  /** [id, etiqueta, enMenuMas]: las pestañas de uso diario van a la vista; el resto, en "Más". */
+  function tabsDe(pr) {
+    const control = ['control', pr.modRiesgos ? 'Riesgos e incidencias' : 'Incidencias', true];
+    const costos = pr.modCostos ? [['costos', 'Costos', true]] : [];
+    const comunes = [['cierre', 'Cierre y lecciones', true], ['miembros', 'Equipo', true], ['config', 'Configuración', true]];
+    if (pr.tipo === 'SCRUM') {
+      return [['dashboard', 'Dashboard'], ['tablero', 'Tablero'], ['backlog', 'Backlog'], ['sprints', 'Sprints'], ['daily', 'Daily'],
+        ['eventos', 'Eventos'], ['lineaBase', 'Línea base y cambios'], control].concat(costos, comunes);
+    }
+    return [['dashboard', 'Dashboard'], ['cronograma', 'Cronograma'], ['avance', 'Reporte de avance'], ['lineaBase', 'Línea base y cambios'],
+      [control[0], control[1], false]].concat(costos, comunes);
+  }
+
+  VISTAS.proyecto = function (p) {
+    return api('getProyecto', { id: p.id }).then(function (d) {
+      S.ultimoDetalle = d;
+      const pr = d.proyecto, tipo = pr.tipo, tab = p.tab === 'resumen' ? 'dashboard' : (p.tab || 'dashboard');
+      const todas = tabsDe(pr);
+      const tabs = todas.filter(function (t) { return t[0] !== 'config' || d.permisos.gestionar; });
+      $view.innerHTML =
+        crumbs([['Inicio', 'home'], ['Proyectos ' + tipoNombre(tipo), 'lista', { tipo: tipo }], [pr.nombre]]) +
+        '<div class="page-head"><div><h1>' + esc(pr.nombre) + '</h1>' +
+          '<div class="muted small">' + esc(pr.id) + ' · ' + esc(d.resumen.responsable) + ' · ' + fmtFecha(pr.fechaInicio) + ' → ' + fmtFecha(pr.fechaFinPlan) + '</div></div>' +
+          '<div class="btn-row"><span class="tag ' + tipoClase(tipo) + '">' + tipoNombre(tipo) + '</span>' +
+          '<span class="tag gris">' + esc(pr.estado) + '</span>' +
+          (d.permisos.rol ? '<span class="tag">' + esc(d.permisos.rol) + '</span>' : '') + '</div></div>' +
+        '<div class="tabs">' + tabs.filter(function (t) { return !t[2]; }).map(function (t) {
+          return '<button class="' + (t[0] === tab ? 'on' : '') + '" data-tab="' + t[0] + '">' + esc(t[1]) + '</button>';
+        }).join('') + (function () {
+          const mas = tabs.filter(function (t) { return t[2]; });
+          if (!mas.length) return '';
+          const activa = mas.filter(function (t) { return t[0] === tab; })[0];
+          return '<div class="tab-mas"><button class="' + (activa ? 'on' : '') + '" id="btnTabMas" aria-haspopup="true">' + esc(activa ? activa[1] : 'Más') + ' ▾</button>' +
+            '<div class="tab-menu" id="tabMenu" hidden>' + mas.map(function (t) { return '<button data-tab="' + t[0] + '">' + esc(t[1]) + '</button>'; }).join('') + '</div></div>';
+        })() + '</div>' +
+        (pr.estado === 'Cerrado' ? '<div class="card" style="margin-bottom:14px;padding:10px 16px;background:#f1f5f9">🔒 <b>Proyecto cerrado.</b> <span class="muted">Solo se puede consultar.</span></div>' : '') +
+        '<div id="tabBody"></div>';
+      $view.querySelectorAll('[data-tab]').forEach(function (b) {
+        b.onclick = function () { go('proyecto', { id: pr.id, tab: b.getAttribute('data-tab') }); };
+      });
+      const bm = document.getElementById('btnTabMas');
+      if (bm) bm.onclick = function (e) {
+        e.stopPropagation();
+        const menu = document.getElementById('tabMenu');
+        menu.hidden = !menu.hidden;
+        if (!menu.hidden) document.addEventListener('click', function cerrarMenu() { menu.hidden = true; document.removeEventListener('click', cerrarMenu); });
+      };
+      const body = document.getElementById('tabBody');
+      const tabDef = todas.filter(function (t) { return t[0] === tab; })[0];
+      if (tab === 'resumen') return tabResumen(body, d);
+      if (tab === 'miembros') return tabMiembros(body, d);
+      if (tab === 'config') { go('formProyecto', { id: pr.id }); return; }
+      const ext = TAB_RENDER[tipo + '.' + tab];
+      if (ext) return ext(body, d);
+      body.innerHTML = '<div class="proximo"><h3>' + esc(tabDef ? tabDef[1] : tab) + '</h3>' +
+        '<p>Este módulo se entrega en la <b>Fase ' + (tabDef ? tabDef[2] : '') + '</b>. La estructura de datos ya está creada.</p></div>';
+    });
+  };
+
+  function tabResumen(body, d) {
+    const pr = d.proyecto, r = d.resumen;
+    const dias = String(pr.diasHabiles).split(',').map(function (n) {
+      const x = S.cat.diasSemana.filter(function (d) { return String(d.n) === n; })[0];
+      return x ? x.nombre.substring(0, 3) : n;
+    }).join(', ');
+    const avT = r.diasHabilesTotales ? r.diasHabilesTranscurridos / r.diasHabilesTotales : 0;
+    body.innerHTML =
+      '<div class="grid">' +
+        '<div class="card"><h3 style="margin-bottom:12px">Datos del proyecto</h3><div class="kv">' +
+          '<div>' + (pr.tipo === 'SCRUM' ? 'Product Goal' : 'Objetivo') + '</div><div>' + (esc(pr.objetivo) || '—') + '</div>' +
+          '<div>Descripción</div><div>' + (esc(pr.descripcion) || '—') + '</div>' +
+          '<div>Área</div><div>' + (esc(r.area) || '—') + '</div>' +
+          '<div>' + (pr.tipo === 'SCRUM' ? 'Product Owner' : 'Jefe de proyecto') + '</div><div>' + esc(r.responsable) + '</div>' +
+          (pr.tipo === 'SCRUM' ? '<div>Scrum Master</div><div>' + (esc(r.facilitador) || '—') + '</div>' +
+            '<div>Duración del sprint</div><div>' + esc(pr.duracionSprintDias) + ' días hábiles</div>' : '') +
+          '<div>Días hábiles</div><div>' + esc(dias) + (pr.usaFeriados ? ' · descuenta feriados' : '') + '</div>' +
+          '<div>Semáforo</div><div>Amarillo &gt; ' + pct(pr.umbralAmarillo) + ' · Rojo &gt; ' + pct(pr.umbralRojo) + ' de desfase</div>' +
+        '</div></div>' +
+        '<div class="card"><h3 style="margin-bottom:12px">Avance</h3>' + semaforo(r.indicadores) +
+          '<div style="margin-top:16px"><div class="small muted" style="display:flex;justify-content:space-between"><span>Tiempo transcurrido</span>' +
+          '<span>' + r.diasHabilesTranscurridos + ' / ' + r.diasHabilesTotales + ' días hábiles (' + pct(avT) + ')</span></div>' +
+          '<div class="bar"><span style="width:' + Math.min(100, avT * 100).toFixed(1) + '%"></span></div></div>' +
+          (pr.tipo === 'TRADICIONAL'
+            ? '<p class="muted small" style="margin-top:16px">Mira la curva S, el Gantt y los motivos de desfase en la pestaña <b>Dashboard</b>.</p>'
+            : '<p class="muted small" style="margin-top:16px">La curva S y los motivos de desfase de Scrum llegan en la Fase 3.</p>') +
+        '</div>' +
+      '</div>';
+  }
+
+  function tabMiembros(body, d) {
+    const pr = d.proyecto, puede = d.permisos.equipo;
+    const roles = S.cat.rolesProyecto[pr.tipo];
+    // Agrupado por rol: deja ver de un vistazo titulares y suplentes
+    const orden = {}; roles.forEach(function (r, i) { orden[r] = i; });
+    const lista = d.miembros.slice().sort(function (a, b) { return (orden[a.rolProyecto] || 99) - (orden[b.rolProyecto] || 99) || String(a.nombre).localeCompare(String(b.nombre)); });
+    const conteo = {}; lista.forEach(function (m) { conteo[m.rolProyecto] = (conteo[m.rolProyecto] || 0) + 1; });
+    body.innerHTML =
+      '<div class="card"><div class="page-head" style="margin-bottom:12px"><div><h3>Equipo del proyecto</h3>' +
+        '<div class="muted small">' + lista.length + ' persona(s)' + ayuda('Varias personas pueden tener el mismo rol: cualquiera puede actuar si la otra no está. Los permisos de cada rol se definen en Ajustes → Roles y permisos; las ausencias, en Ajustes → Usuarios.') + '</div></div>' +
+        (puede ? '<button class="primary" id="btnAddM">+ Agregar miembro</button>' : '') + '</div>' +
+      '<div class="table-wrap"><table><thead><tr><th>Nombre</th><th>Correo</th><th style="min-width:190px">Rol</th><th>Dedicación</th><th>Disponibilidad</th>' + (puede ? '<th></th>' : '') + '</tr></thead><tbody>' +
+        lista.map(function (m) {
+          return '<tr><td>' + esc(m.nombre) + (String(m.email) === String(pr.responsableEmail) ? ' <span class="tag">Responsable</span>' : '') + '</td><td class="small">' + esc(m.email) + '</td>' +
+            '<td>' + (puede ? '<select data-rol="' + esc(m.id) + '" data-email="' + esc(m.email) + '" data-ded="' + esc(m.dedicacionPct) + '">' + opciones(roles, m.rolProyecto) + '</select>'
+              : esc(m.rolProyecto)) + (conteo[m.rolProyecto] > 1 ? '<div class="small muted">' + conteo[m.rolProyecto] + ' personas con este rol</div>' : '') + '</td>' +
+            '<td>' + esc(m.dedicacionPct) + '%</td>' +
+            '<td>' + (m.ausente ? '<span class="tag" style="background:#fef3c7;color:#92400e">Ausente</span>' : '<span class="tag trad">Disponible</span>') + '</td>' +
+            (puede ? '<td style="text-align:right;white-space:nowrap"><button data-edit="' + esc(m.id) + '">Dedicación</button> <button class="danger" data-del="' + esc(m.id) + '">Quitar</button></td>' : '') + '</tr>';
+        }).join('') +
+      '</tbody></table></div></div>';
+    if (!puede) return;
+    body.querySelectorAll('[data-rol]').forEach(function (sel) {
+      const original = sel.value;
+      sel.onchange = function () {
+        sel.disabled = true;
+        api('saveMiembro', { proyectoId: pr.id, email: sel.getAttribute('data-email'), rolProyecto: sel.value, dedicacionPct: sel.getAttribute('data-ded') })
+          .then(function () { toast('Rol actualizado', 'ok'); go('proyecto', { id: pr.id, tab: 'miembros' }); })
+          .catch(function (e) { sel.value = original; sel.disabled = false; err(e); });
+      };
+    });
+    const abrir = function (m) {
+      cargarUsuarios().then(function () {
+        modal(m ? 'Dedicación de ' + m.nombre : 'Agregar miembro',
+          '<div class="form">' +
+            (m ? '' : '<div class="full"><label>Usuario *</label><select name="email">' + opciones(usuariosOpts(), '', true) + '</select>' +
+              '<div class="hint">¿No aparece? Regístralo primero en Ajustes → Usuarios.</div></div>' +
+              '<div><label>Rol *</label><select name="rolProyecto">' + opciones(roles, roles.indexOf('Equipo') >= 0 ? 'Equipo' : roles[0]) + '</select></div>') +
+            '<div><label>Dedicación al proyecto (%)</label><input type="number" name="dedicacionPct" min="1" max="100" value="' + (m ? m.dedicacionPct : 100) + '"></div>' +
+          '</div>',
+          { onOk: function (root) {
+              const f = leerForm(root);
+              if (m) { f.email = m.email; f.rolProyecto = m.rolProyecto; }
+              if (!f.email) { toast('Selecciona un usuario.', 'error'); return false; }
+              f.proyectoId = pr.id;
+              return api('saveMiembro', f).then(function () { toast('Equipo actualizado', 'ok'); go('proyecto', { id: pr.id, tab: 'miembros' }); });
+            } });
+      }).catch(err);
+    };
+    document.getElementById('btnAddM').onclick = function () { abrir(null); };
+    body.querySelectorAll('[data-edit]').forEach(function (b) {
+      b.onclick = function () { abrir(d.miembros.filter(function (m) { return m.id === b.getAttribute('data-edit'); })[0]); };
+    });
+    body.querySelectorAll('[data-del]').forEach(function (b) {
+      b.onclick = function () {
+        modal('Quitar miembro', '<p>¿Quitar a este miembro del proyecto? Su historial se conserva.</p>', {
+          okText: 'Quitar',
+          onOk: function () { return api('quitarMiembro', { id: b.getAttribute('data-del') }).then(function () { go('proyecto', { id: pr.id, tab: 'miembros' }); }); }
+        });
+      };
+    });
+  }
+
+  // ============================================================ VISTA: administración
+  VISTAS.admin = function (p) {
+    if (!S.boot || !S.boot.esAdmin) { go('home'); return; }
+    const tab = p.tab || 'parametros';
+    $view.innerHTML =
+      crumbs([['Inicio', 'home'], ['Ajustes']]) +
+      '<div class="page-head"><h1>Ajustes</h1></div>' +
+      '<div class="tabs">' + [['parametros', 'Parámetros'], ['roles', 'Roles y permisos'], ['usuarios', 'Usuarios'], ['areas', 'Áreas y aprobadores'], ['feriados', 'Feriados'], ['motivos', 'Motivos de desfase']].map(function (t) {
+        return '<button class="' + (t[0] === tab ? 'on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>';
+      }).join('') + '</div><div id="tabBody"><div class="skeleton"></div></div>';
+    $view.querySelectorAll('[data-tab]').forEach(function (b) { b.onclick = function () { go('admin', { tab: b.getAttribute('data-tab') }); }; });
+    const body = document.getElementById('tabBody');
+    if (tab === 'parametros') return adminParametros(body);
+    if (tab === 'roles') return adminRoles(body);
+    if (tab === 'usuarios') return adminUsuarios(body);
+    if (tab === 'feriados') return adminFeriados(body, p.anio);
+    if (tab === 'areas') return adminAreas(body);
+    return adminMotivos(body);
+  };
+
+  function adminParametros(body) {
+    return api('getAjustes', {}).then(function (a) {
+      const grupos = [];
+      a.parametros.forEach(function (p) { if (grupos.indexOf(p.grupo) < 0) grupos.push(p.grupo); });
+      const campo = function (p) {
+        const id = 'aj_' + p.clave.replace(/\./g, '_');
+        if (p.tipo === 'bool') return '<div class="full"><label class="check"><input type="checkbox" data-k="' + p.clave + '"' + (p.valor ? ' checked' : '') + '> ' + esc(p.nombre) + '</label></div>';
+        if (p.tipo === 'dias') {
+          const sel = String(p.valor).split(',');
+          return '<div class="full"><label>' + esc(p.nombre) + '</label><div class="dias" data-k="' + p.clave + '" data-tipo="dias">' + S.cat.diasSemana.map(function (d) {
+            const on = sel.indexOf(String(d.n)) >= 0;
+            return '<label class="' + (on ? 'on' : '') + '"><input type="checkbox" value="' + d.n + '"' + (on ? ' checked' : '') + '>' + esc(d.nombre) + '</label>';
+          }).join('') + '</div></div>';
+        }
+        const val = p.tipo === 'pct' ? Math.round(p.valor * 100) : p.valor;
+        const suf = p.tipo === 'pct' ? ' (%)' : p.tipo === 'hora' ? ' (0–23 h)' : '';
+        return '<div><label for="' + id + '">' + esc(p.nombre) + suf + '</label><input id="' + id + '" type="number" data-k="' + p.clave + '" data-tipo="' + p.tipo + '" value="' + esc(val) + '" min="0"' + (p.tipo === 'hora' ? ' max="23"' : '') + '></div>';
+      };
+      body.innerHTML = grupos.map(function (g) {
+        return '<div class="card" style="margin-bottom:14px"><h3 style="margin-bottom:12px">' + esc(g) + '</h3>' +
+          (g === 'Gestión de cambios' ? '<p class="muted small" style="margin:-6px 0 12px">Un cambio de línea base que mueva la fecha fin más allá de cualquiera de estos límites pasa a aprobación del responsable del área (o su suplente). Cada proyecto puede tener sus propios límites en su Configuración.</p>' : '') +
+          '<div class="form">' + a.parametros.filter(function (p) { return p.grupo === g; }).map(campo).join('') + '</div></div>';
+      }).join('') + '<div class="btn-row" style="justify-content:flex-end"><button class="primary" id="btnSaveAj">Guardar parámetros</button></div>';
+      body.querySelectorAll('.dias input').forEach(function (i) { i.onchange = function () { i.parentNode.classList.toggle('on', i.checked); }; });
+      document.getElementById('btnSaveAj').onclick = function () {
+        const valores = {};
+        body.querySelectorAll('[data-k]').forEach(function (el) {
+          const k = el.getAttribute('data-k'), tipo = el.getAttribute('data-tipo');
+          if (el.type === 'checkbox') valores[k] = el.checked;
+          else if (tipo === 'dias') valores[k] = Array.prototype.map.call(el.querySelectorAll('input:checked'), function (i) { return i.value; }).join(',');
+          else if (tipo === 'pct') valores[k] = Number(el.value) / 100;
+          else valores[k] = el.value;
+        });
+        const b = this; b.disabled = true;
+        api('saveAjustes', { valores: valores }).then(function () { b.disabled = false; toast('Parámetros guardados', 'ok'); })
+          .catch(function (e) { b.disabled = false; err(e); });
+      };
+    });
+  }
+
+  function adminRoles(body) {
+    return Promise.all([api('listRoles', {}), api('getAjustes', {})]).then(function (res) {
+      const roles = res[0], permisos = res[1].permisos;
+      const tipoTxt = { SCRUM: 'Scrum', TRADICIONAL: 'Tradicional', AMBOS: 'Ambos' };
+      body.innerHTML = '<div class="card"><div class="page-head" style="margin-bottom:12px"><div><h3>Roles y permisos</h3>' +
+        '<div class="muted small">Marca qué puede hacer cada rol y guarda la fila. Pasa el mouse sobre cada columna para ver el detalle del permiso. Puedes crear roles propios (por ejemplo, Sponsor o Analista QA).</div></div>' +
+        '<button class="primary" id="btnAddRol">+ Nuevo rol</button></div>' +
+        '<div class="table-wrap"><table class="matriz"><thead><tr><th>Rol</th><th>Aplica a</th>' +
+          permisos.map(function (p) { return '<th style="text-align:center;font-size:11px;min-width:70px" title="' + esc(p.nombre) + '">' + esc(p.corto) + '</th>'; }).join('') +
+          '<th>En uso</th><th></th></tr></thead><tbody>' +
+        roles.map(function (r) {
+          const pr = String(r.permisos).split(',');
+          return '<tr data-id="' + esc(r.id) + '"' + (r.activo ? '' : ' style="opacity:.5"') + '><td><b>' + esc(r.nombre) + '</b><div class="small muted">' + esc(r.descripcion) + '</div></td>' +
+            '<td>' + esc(tipoTxt[r.tipoProyecto]) + '</td>' +
+            permisos.map(function (p) {
+              return '<td style="text-align:center"><input type="checkbox" data-p="' + p.id + '"' + (pr.indexOf(p.id) >= 0 ? ' checked' : '') + (p.id === 'VER' ? ' disabled' : '') + ' aria-label="' + esc(r.nombre + ': ' + p.nombre) + '"></td>';
+            }).join('') +
+            '<td class="small">' + r.enUso + ' pers.</td>' +
+            '<td><div style="display:flex;flex-direction:column;gap:4px"><button data-save>Guardar</button><button data-edit>Editar</button></div></td></tr>';
+        }).join('') + '</tbody></table></div></div>';
+      const filaDatos = function (tr) {
+        const r = roles.filter(function (x) { return x.id === tr.getAttribute('data-id'); })[0];
+        const perms = Array.prototype.map.call(tr.querySelectorAll('[data-p]:checked'), function (c) { return c.getAttribute('data-p'); });
+        return Object.assign({}, r, { permisos: perms });
+      };
+      body.querySelectorAll('[data-save]').forEach(function (b) {
+        b.onclick = function () {
+          api('saveRol', filaDatos(b.closest('tr'))).then(function () { toast('Permisos guardados', 'ok'); go('admin', { tab: 'roles' }); }).catch(err);
+        };
+      });
+      const abrir = function (r) {
+        modal(r ? 'Editar rol' : 'Nuevo rol',
+          '<div class="form">' +
+            '<div><label>Nombre *</label><input type="text" name="nombre" maxlength="60" value="' + esc(r && r.nombre) + '"></div>' +
+            '<div><label>Aplica a proyectos</label><select name="tipoProyecto">' + opciones([{ v: 'AMBOS', t: 'Scrum y Tradicional' }, { v: 'SCRUM', t: 'Solo Scrum' }, { v: 'TRADICIONAL', t: 'Solo Tradicional' }], r ? r.tipoProyecto : 'AMBOS') + '</select></div>' +
+            '<div class="full"><label>Descripción</label><input type="text" name="descripcion" maxlength="200" value="' + esc(r && r.descripcion) + '"></div>' +
+            '<div><label>Orden</label><input type="number" name="orden" value="' + esc(r ? r.orden : roles.length + 1) + '"></div>' +
+            '<div><label class="check" style="margin-top:22px"><input type="checkbox" name="activo"' + (!r || r.activo ? ' checked' : '') + '> Activo</label></div>' +
+            (r ? '' : '<div class="full hint">Después de crearlo, marca sus permisos en la tabla.</div>') +
+          '</div>',
+          { onOk: function (root) {
+              const d = Object.assign({}, r || { permisos: 'VER' }, leerForm(root));
+              return api('saveRol', d).then(function () { toast('Rol guardado', 'ok'); go('admin', { tab: 'roles' }); });
+            } });
+      };
+      document.getElementById('btnAddRol').onclick = function () { abrir(null); };
+      body.querySelectorAll('[data-edit]').forEach(function (b) {
+        b.onclick = function () { abrir(filaDatos(b.closest('tr'))); };
+      });
+    });
+  }
+
+  function adminUsuarios(body) {
+    return Promise.all([cargarUsuarios(true), cargarAreas()]).then(function (res) {
+      const lista = res[0];
+      body.innerHTML = '<div class="card"><div class="page-head" style="margin-bottom:12px"><div><h3>Usuarios</h3>' +
+        '<div class="muted small">Solo los usuarios registrados y activos pueden entrar a la app.</div></div>' +
+        '<button class="primary" id="btnAddU">+ Nuevo usuario</button></div>' +
+        '<div class="table-wrap"><table><thead><tr><th>Nombre</th><th>Correo</th><th>Área</th><th>Rol global</th><th>Estado</th><th>Ausencia</th><th></th></tr></thead><tbody>' +
+        lista.map(function (u) {
+          return '<tr><td>' + esc(u.nombre) + '</td><td>' + esc(u.email) + '</td><td>' + esc(u.area) + '</td><td>' + esc(u.rolGlobal) + '</td>' +
+            '<td>' + (u.activo ? '<span class="tag trad">Activo</span>' : '<span class="tag gris">Inactivo</span>') + '</td>' +
+            '<td class="small">' + (u.ausenteDesde ? (u.ausente ? '<span class="tag" style="background:#fef3c7;color:#92400e">Ausente</span> ' : '') + fmtFecha(u.ausenteDesde) + ' → ' + (u.ausenteHasta ? fmtFecha(u.ausenteHasta) : 'sin fecha') : '—') + '</td>' +
+            '<td style="text-align:right;white-space:nowrap">' + (window.MYWAY_SERVER && u.activo ? '<button class="link" data-enlace="' + esc(u.email) + '" title="Enlace para crear o restablecer su contraseña">Enlace de acceso</button> ' : '') +
+              '<button data-edit="' + esc(u.email) + '">Editar</button></td></tr>';
+        }).join('') + '</tbody></table></div></div>';
+      const abrir = function (u) {
+        modal(u ? 'Editar usuario' : 'Nuevo usuario',
+          '<div class="form">' +
+            '<div><label>Correo corporativo *</label><input type="email" name="email" value="' + esc(u && u.email) + '"' + (u ? ' disabled' : '') + '></div>' +
+            '<div><label>Nombre *</label><input type="text" name="nombre" value="' + esc(u && u.nombre) + '"></div>' +
+            '<div><label>Área</label><select name="area">' + opciones((S.areas || []).map(function (a) { return a.nombre; })
+              .concat(u && u.area && !(S.areas || []).some(function (a) { return a.nombre === u.area; }) ? [u.area] : []), u && u.area, true) + '</select></div>' +
+            '<div><label>Rol global</label><select name="rolGlobal">' + opciones(S.cat.rolesGlobales, u ? u.rolGlobal : 'Usuario') + '</select>' +
+              '<div class="hint">Admin: ve todos los proyectos y gestiona catálogos.</div></div>' +
+            '<div class="full"><label class="check"><input type="checkbox" name="activo"' + (!u || u.activo ? ' checked' : '') + '> Activo</label></div>' +
+            '<div><label>Ausente desde</label><input type="date" name="ausenteDesde" value="' + esc(u && u.ausenteDesde) + '"></div>' +
+            '<div><label>Hasta (inclusive)</label><input type="date" name="ausenteHasta" value="' + esc(u && u.ausenteHasta) + '">' +
+              '<div class="hint">Mientras está ausente, sus aprobaciones pasan a quien tenga el mismo rol o sea suplente.</div></div>' +
+          '</div>',
+          { onOk: function (root) {
+              const f = leerForm(root); if (u) f.email = u.email;
+              return api('saveUsuario', f).then(function () { toast('Usuario guardado', 'ok'); go('admin', { tab: 'usuarios' }); });
+            } });
+      };
+      document.getElementById('btnAddU').onclick = function () { abrir(null); };
+      body.querySelectorAll('[data-enlace]').forEach(function (b) {
+        b.onclick = function () {
+          const email = b.getAttribute('data-enlace');
+          api('authEnlaceAcceso', { email: email }).then(function (r) {
+            mostrarSecreto('Enlace de acceso para ' + email,
+              'Envíaselo a la persona (por ejemplo por WhatsApp o correo). Con este enlace crea su contraseña. Vence en ' + r.horas + ' horas y sirve una sola vez.' +
+              (r.enviado ? ' <b>También se lo enviamos por correo.</b>' : ''), r.url);
+          }).catch(err);
+        };
+      });
+      body.querySelectorAll('[data-edit]').forEach(function (b) {
+        b.onclick = function () { abrir(lista.filter(function (u) { return u.email === b.getAttribute('data-edit'); })[0]); };
+      });
+    });
+  }
+
+  function adminAreas(body) {
+    return Promise.all([api('listAreas', { todos: true }), cargarUsuarios()]).then(function (res) {
+      const lista = res[0];
+      body.innerHTML = '<div class="card"><div class="page-head" style="margin-bottom:12px"><div><h3>Áreas y aprobadores</h3>' +
+        '<div class="muted small">Las áreas organizan el resumen de inicio. Sus aprobadores (un titular y los suplentes que quieras) aprueban los cambios escalados de los proyectos del área.</div></div>' +
+        '<button class="primary" id="btnAddA">+ Área</button></div>' +
+        '<div class="table-wrap"><table><thead><tr><th>Orden</th><th>Área</th><th>Aprobadores de cambios</th><th>Estado</th><th></th></tr></thead><tbody>' +
+        lista.map(function (a) {
+          return '<tr><td>' + esc(a.orden) + '</td><td><b>' + esc(a.nombre) + '</b></td>' +
+            '<td>' + (a.aprobadores.length ? a.aprobadores.map(function (x) {
+              return '<div class="small">' + esc(x.nombre) + ' <span class="tag ' + (x.tipo === 'Titular' ? '' : 'gris') + '">' + esc(x.tipo) + '</span>' +
+                (x.ausente ? ' <span class="tag" style="background:#fef3c7;color:#92400e">Ausente</span>' : '') + '</div>';
+            }).join('') : '<span class="muted small">Sin aprobadores: los cambios escalados van a los administradores</span>') + '</td>' +
+            '<td>' + (a.activo ? '<span class="tag trad">Activa</span>' : '<span class="tag gris">Inactiva</span>') + '</td>' +
+            '<td style="text-align:right;white-space:nowrap"><button data-apr="' + esc(a.id) + '">Aprobadores</button> <button data-edit="' + esc(a.id) + '">Editar</button></td></tr>';
+        }).join('') + '</tbody></table></div></div>';
+      const abrir = function (a) {
+        modal(a ? 'Editar área' : 'Nueva área',
+          '<div class="form">' +
+            '<div class="full"><label>Nombre *</label><input type="text" name="nombre" maxlength="100" value="' + esc(a && a.nombre) + '"></div>' +
+            '<div><label>Orden</label><input type="number" name="orden" min="1" value="' + esc(a ? a.orden : lista.length + 1) + '"></div>' +
+            '<div><label class="check" style="margin-top:22px"><input type="checkbox" name="activo"' + (!a || a.activo ? ' checked' : '') + '> Activa</label></div>' +
+          '</div>',
+          { onOk: function (root) {
+              const d = leerForm(root); if (a) { d.id = a.id; d.responsableEmail = a.responsableEmail; }
+              return api('saveArea', d).then(function () { S.areas = null; toast('Área guardada', 'ok'); go('admin', { tab: 'areas' }); });
+            } });
+      };
+      const aprobadores = function (a) {
+        const m = modal('Aprobadores de ' + a.nombre,
+          '<div id="aprLista">' + (a.aprobadores.length ? a.aprobadores.map(function (x) {
+            return '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)"><span>' + esc(x.nombre) +
+              ' <span class="tag ' + (x.tipo === 'Titular' ? '' : 'gris') + '">' + esc(x.tipo) + '</span></span><button class="danger" data-q="' + esc(x.email) + '">Quitar</button></div>';
+          }).join('') : '<p class="muted small">Aún no hay aprobadores.</p>') + '</div>' +
+          '<div class="form" style="margin-top:14px"><div><label>Agregar usuario</label><select name="email">' + opciones(usuariosOpts(), '', true) + '</select></div>' +
+          '<div><label>Tipo</label><select name="tipo">' + opciones([{ v: 'Suplente', t: 'Suplente' }, { v: 'Titular', t: 'Titular (reemplaza al actual)' }], a.aprobadores.length ? 'Suplente' : 'Titular') + '</select></div></div>',
+          { okText: 'Agregar', onOk: function (root) {
+              const d = leerForm(root);
+              if (!d.email) { toast('Selecciona un usuario.', 'error'); return false; }
+              d.areaId = a.id;
+              return api('saveAreaAprobador', d).then(function () { toast('Aprobador agregado', 'ok'); go('admin', { tab: 'areas' }); });
+            } });
+        m.querySelectorAll('[data-q]').forEach(function (b) {
+          b.onclick = function () {
+            api('quitarAreaAprobador', { areaId: a.id, email: b.getAttribute('data-q') }).then(function () { m.remove(); toast('Aprobador quitado', 'ok'); go('admin', { tab: 'areas' }); }).catch(err);
+          };
+        });
+      };
+      document.getElementById('btnAddA').onclick = function () { abrir(null); };
+      body.querySelectorAll('[data-edit]').forEach(function (b) {
+        b.onclick = function () { abrir(lista.filter(function (a) { return a.id === b.getAttribute('data-edit'); })[0]); };
+      });
+      body.querySelectorAll('[data-apr]').forEach(function (b) {
+        b.onclick = function () { aprobadores(lista.filter(function (a) { return a.id === b.getAttribute('data-apr'); })[0]); };
+      });
+    });
+  }
+
+  function adminFeriados(body, anioSel) {
+    const anio = anioSel || (S.boot ? S.boot.app.hoy.substring(0, 4) : String(new Date().getFullYear()));
+    return Promise.all([api('listFeriados', { anio: anio }), api('listProyectos', {})]).then(function (res) {
+      const lista = res[0], proys = res[1];
+      const nombreP = {}; proys.forEach(function (p) { nombreP[p.id] = p.nombre; });
+      const anios = [Number(anio) - 1, Number(anio), Number(anio) + 1];
+      body.innerHTML = '<div class="card"><div class="page-head" style="margin-bottom:12px"><div><h3>Feriados ' + esc(anio) + '</h3>' +
+        '<div class="muted small">Los feriados móviles se calculan automáticamente. Ajusta aquí los traslados por decreto y agrega feriados departamentales (p. ej. 24 de septiembre en Santa Cruz).</div></div>' +
+        '<div class="btn-row"><select id="selAnio" style="width:110px">' + opciones(anios, anio) + '</select>' +
+        '<button id="btnGen">Generar feriados nacionales ' + esc(anio) + '</button><button class="primary" id="btnAddF">+ Feriado</button></div></div>' +
+        '<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Descripción</th><th>Alcance</th><th>Estado</th><th></th></tr></thead><tbody>' +
+        (lista.length ? lista.map(function (f) {
+          return '<tr><td>' + fmtFecha(f.fecha) + '</td><td>' + esc(f.descripcion) + '</td><td>' + esc(f.alcance) +
+            (f.alcance === 'PROYECTO' ? ' · ' + esc(nombreP[f.proyectoId] || f.proyectoId) : '') + '</td>' +
+            '<td>' + (f.activo ? '<span class="tag trad">Activo</span>' : '<span class="tag gris">Inactivo</span>') + '</td>' +
+            '<td style="text-align:right"><button data-edit="' + esc(f.id) + '">Editar</button></td></tr>';
+        }).join('') : '<tr><td colspan="5" class="muted">Sin feriados registrados para ' + esc(anio) + '.</td></tr>') +
+        '</tbody></table></div></div>';
+      document.getElementById('selAnio').onchange = function (e) { go('admin', { tab: 'feriados', anio: e.target.value }); };
+      document.getElementById('btnGen').onclick = function () {
+        api('generarFeriados', { anio: anio }).then(function (r) {
+          toast(r.agregados + ' feriado(s) agregado(s)', 'ok'); go('admin', { tab: 'feriados', anio: anio });
+        }).catch(err);
+      };
+      const abrir = function (f) {
+        modal(f ? 'Editar feriado' : 'Nuevo feriado',
+          '<div class="form">' +
+            '<div><label>Fecha *</label><input type="date" name="fecha" value="' + esc(f && f.fecha) + '"></div>' +
+            '<div><label>Alcance</label><select name="alcance" id="selAlc">' + opciones(['NACIONAL', 'DEPARTAMENTAL', 'PROYECTO'], f ? f.alcance : 'NACIONAL') + '</select></div>' +
+            '<div class="full"><label>Descripción *</label><input type="text" name="descripcion" value="' + esc(f && f.descripcion) + '"></div>' +
+            '<div class="full" id="boxProy"><label>Proyecto (solo si el alcance es PROYECTO)</label><select name="proyectoId">' +
+              opciones(proys.map(function (p) { return { v: p.id, t: p.nombre }; }), f && f.proyectoId, true) + '</select></div>' +
+            '<div class="full"><label class="check"><input type="checkbox" name="activo"' + (!f || f.activo ? ' checked' : '') + '> Activo (se descuenta del calendario)</label></div>' +
+          '</div>',
+          { onOk: function (root) {
+              const d = leerForm(root); if (f) d.id = f.id;
+              return api('saveFeriado', d).then(function () { toast('Feriado guardado', 'ok'); go('admin', { tab: 'feriados', anio: d.fecha.substring(0, 4) }); });
+            } });
+      };
+      document.getElementById('btnAddF').onclick = function () { abrir(null); };
+      body.querySelectorAll('[data-edit]').forEach(function (b) {
+        b.onclick = function () { abrir(lista.filter(function (f) { return f.id === b.getAttribute('data-edit'); })[0]); };
+      });
+    });
+  }
+
+  function adminMotivos(body) {
+    return api('listMotivos', { todos: true }).then(function (lista) {
+      body.innerHTML = '<div class="card"><div class="page-head" style="margin-bottom:12px"><div><h3>Motivos de desfase</h3>' +
+        '<div class="muted small">Catálogo usado para justificar atrasos y armar el Pareto de causas. Desactiva en lugar de borrar para conservar el historial.</div></div>' +
+        '<button class="primary" id="btnAddM">+ Motivo</button></div>' +
+        '<div class="table-wrap"><table><thead><tr><th>Código</th><th>Motivo</th><th>Categoría</th><th>Estado</th><th></th></tr></thead><tbody>' +
+        lista.map(function (m) {
+          return '<tr><td><b>' + esc(m.codigo) + '</b></td><td>' + esc(m.motivo) + '</td><td>' + esc(m.categoria) + '</td>' +
+            '<td>' + (m.activo ? '<span class="tag trad">Activo</span>' : '<span class="tag gris">Inactivo</span>') + '</td>' +
+            '<td style="text-align:right"><button data-edit="' + esc(m.id) + '">Editar</button></td></tr>';
+        }).join('') + '</tbody></table></div></div>';
+      const abrir = function (m) {
+        modal(m ? 'Editar motivo' : 'Nuevo motivo',
+          '<div class="form">' +
+            '<div><label>Código *</label><input type="text" name="codigo" maxlength="10" value="' + esc(m && m.codigo) + '"></div>' +
+            '<div><label>Categoría</label><input type="text" name="categoria" value="' + esc(m && m.categoria) + '"></div>' +
+            '<div class="full"><label>Motivo *</label><input type="text" name="motivo" value="' + esc(m && m.motivo) + '"></div>' +
+            '<div class="full"><label class="check"><input type="checkbox" name="activo"' + (!m || m.activo ? ' checked' : '') + '> Activo</label></div>' +
+          '</div>',
+          { onOk: function (root) {
+              const d = leerForm(root); if (m) d.id = m.id;
+              return api('saveMotivo', d).then(function () { toast('Motivo guardado', 'ok'); go('admin', { tab: 'motivos' }); });
+            } });
+      };
+      document.getElementById('btnAddM').onclick = function () { abrir(null); };
+      body.querySelectorAll('[data-edit]').forEach(function (b) {
+        b.onclick = function () { abrir(lista.filter(function (m) { return m.id === b.getAttribute('data-edit'); })[0]); };
+      });
+    });
+  }
+
+  // ============================================================ VISTA: sin acceso
+  function sinAcceso(b) {
+    $view.innerHTML = '<div class="card empty" style="max-width:520px;margin:40px auto">' +
+      '<h3>Aún no tienes acceso</h3><p>Tu cuenta <b>' + esc(b.email || '(no identificada)') + '</b> no está registrada en ' + esc(b.app.nombre) + '.</p>' +
+      '<p>Pide al administrador que te registre en <i>Ajustes → Usuarios</i>.</p>' +
+      (b.email || window.MYWAY_SERVER ? '' : '<p class="small">Si no aparece tu correo, la app debe estar publicada para “Cualquier usuario del dominio”.</p>') +
+      (window.MYWAY_SERVER ? '<p><a href="/salir">Salir</a></p>' : '') + '</div>';
+  }
+
+  // ------------------------------------------------------------ arranque
+  function iniciar() {
+    api('bootstrap').then(function (b) {
+      S.boot = b;
+      if (!b.registrado) return sinAcceso(b);
+      S.cat = b.catalogos;
+      document.getElementById('tbUser').textContent = b.usuario.nombre + (b.esAdmin ? ' · Admin' : '');
+      document.getElementById('tbAdmin').style.display = b.esAdmin ? '' : 'none';
+      S.bootFresco = true;
+      go('home');
+    }).catch(function (e) {
+      $view.innerHTML = '<div class="card empty"><h3>No se pudo iniciar</h3><p>' + esc(e.message) + '</p></div>';
+    });
+  }
+
+  window.App = {
+    go: go, api: api, tabs: TAB_RENDER, S: S,
+    ui: { ayuda: ayuda, validarCampos: validarCampos, esc: esc, fmtFecha: fmtFecha, pct: pct, toast: toast, err: err, modal: modal, leerForm: leerForm,
+      opciones: opciones, el: el, cargarUsuarios: cargarUsuarios, semaforo: semaforo, barraAvance: barraAvance, debounce: debounce },
+    llevarAClaude: llevarAClaude
+  };
+  iniciar();
+})();
+</script>

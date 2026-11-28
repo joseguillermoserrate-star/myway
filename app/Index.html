@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <title><?= appNombre ?></title>
+  <?!= include('Styles') ?>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+</head>
+<body>
+  <div id="loading"></div>
+  <div class="topbar">
+    <div class="brand" onclick="App.go('home')">▦ <span><?= appNombre ?></span></div>
+    <div class="spacer"></div>
+    <span class="user" id="tbUser"></span>
+    <button class="link" onclick="App.go('conector')" title="Conecta tu Claude a tus proyectos">Claude</button>
+    <button class="link" onclick="App.go('lecciones')">Lecciones</button>
+    <button class="link" id="tbAdmin" style="display:none" onclick="App.go('admin')">Ajustes</button>
+  </div>
+  <main id="view">
+    <div class="skeleton"></div>
+  </main>
+  <div id="toasts"></div>
+  <div id="modalRoot"></div>
+  <script>window.APP_VERSION = '<?= appVersion ?>';</script>
+  <?!= include('App') ?>
+  <?!= include('AppTradicional') ?>
+  <?!= include('AppControl') ?>
+  <?!= include('AppScrum') ?>
+</body>
+</html>

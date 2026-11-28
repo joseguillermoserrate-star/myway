@@ -1,0 +1,894 @@
+<script>
+/* =====================================================================
+ *  Módulo Scrum: dashboard, tablero, backlog, sprints, daily, eventos
+ * ===================================================================== */
+(function () {
+  'use strict';
+  const A = window.App, U = A.ui, esc = U.esc, f = U.fmtFecha;
+  const COLOR = { plan: '#257de0', real: '#f47230', alcance: '#9a9a9a', comp: '#9dc8f7' };
+  const ETAPAS = ['Planificado', 'En Progreso', 'Ejecutado', 'Observado'];
+  const charts = {};
+
+  function recargar(pid, tab, extra) { A.go('proyecto', Object.assign({ id: pid, tab: tab }, extra || {})); }
+  function hoyStr() { return A.S.boot && A.S.boot.app ? A.S.boot.app.hoy : new Date().toISOString().substring(0, 10); }
+  function iniciales(n) { return String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(function (x) { return x[0].toUpperCase(); }).join(''); }
+  function dorTag(d) { return '<span class="dor ' + esc(d.split(' ')[0]) + '">' + esc(d) + '</span>'; }
+  function kpi(t, v, s) { return A.graficos.kpi(t, v, s || ''); }
+  function on(id, fn) { const b = document.getElementById(id); if (b) b.onclick = fn; }
+  function destruir(k) { if (charts[k]) { charts[k].destroy(); delete charts[k]; } }
+  function eje(labels) {
+    return { grid: { display: false }, ticks: { color: '#64748b', maxRotation: 0, autoSkip: true, maxTicksLimit: 8, callback: function (v) { return typeof labels[v] === 'string' && /^\d{4}-/.test(labels[v]) ? f(labels[v]).substring(0, 5) : labels[v]; } } };
+  }
+  const tooltip = { backgroundColor: '#1e293b', padding: 10, boxWidth: 8, boxHeight: 8 };
+
+  // ============================================================ DASHBOARD
+  A.tabs['SCRUM.dashboard'] = function (body, det) {
+    const pid = det.proyecto.id;
+    return A.api('getDashboardScrum', { proyectoId: pid }).then(function (d) {
+      const dg = d.diagnostico, i = d.indicadores, sa = d.sprintActual, pr = d.pronostico;
+      const pasos = d.primerosPasos;
+      if (d.sinLineaBase) {
+        const lista = [
+          [pasos.historias > 0, 'Escribe las historias de usuario', pasos.historias + ' en el backlog', 'backlog'],
+          [pasos.listas > 0, 'Apruébalas y estímalas', pasos.listas + ' listas para un sprint' + (pasos.borradores ? ' · ' + pasos.borradores + ' borrador(es)' : ''), 'backlog'],
+          [pasos.enSprint > 0, 'Planifica los sprints', pasos.sprints + ' sprint(s) · ' + pasos.enSprint + ' historia(s) asignadas', 'sprints'],
+          [pasos.lineaBase, 'Congela la línea base', 'Fija lo comprometido para medir el avance', 'lineaBase'],
+          [pasos.sprintIniciado, 'Inicia el primer sprint', 'Desde ahí el tablero y el daily cobran vida', 'sprints']
+        ];
+        const actual = lista.findIndex(function (x) { return !x[0]; });
+        body.innerHTML = '<div class="diag info"><h2>' + esc(dg.titulo) + '</h2><div>' + esc(dg.detalle) + '</div></div>' +
+          '<div class="card"><h3 style="margin-bottom:12px">Primeros pasos</h3><div class="pasos">' + lista.map(function (x, k) {
+            return '<div class="paso' + (x[0] ? ' hecho' : k === actual ? ' actual' : '') + '"><span class="n">' + (x[0] ? '✓' : k + 1) + '</span>' +
+              '<div style="flex:1"><b>' + esc(x[1]) + '</b><div class="small muted">' + esc(x[2]) + '</div></div>' +
+              (k === actual ? '<button class="primary" data-ir="' + x[3] + '">Ir</button>' : '') + '</div>';
+          }).join('') + '</div></div>';
+        body.querySelectorAll('[data-ir]').forEach(function (b) { b.onclick = function () { recargar(pid, b.getAttribute('data-ir')); }; });
+        return;
+      }
+      const fin = pr.suficiente && pr.fecha85 ? f(pr.fecha85) : (d.fechaFinProyectada ? f(d.fechaFinProyectada) : '—');
+      const finSub = pr.suficiente && pr.fecha85 ? 'con 85% de probabilidad' + (pr.probabilidadFin != null ? ' · ' + Math.round(pr.probabilidadFin * 100) + '% de llegar al ' + f(d.fechaFinLB) : '')
+        : (pr.suficiente === false ? 'pronóstico con ' + (2 - pr.sprintsCerrados) + ' sprint(s) cerrado(s) más' : 'comprometido ' + f(d.fechaFinLB));
+      body.innerHTML =
+        '<div class="diag ' + dg.nivel + '"><div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><h2>' + esc(dg.titulo) + '</h2>' +
+          '<button class="link small" data-claude="estado" style="white-space:nowrap" title="Pide a tu Claude un análisis para gerencia">✦ Analizar con Claude</button></div>' + (dg.detalle ? '<div>' + esc(dg.detalle) + '</div>' : '') + '</div>' +
+        '<div class="kpis">' +
+          kpi('Avance ejecutado', U.pct(i.realPct), 'plan ' + U.pct(i.planPct)) +
+          (sa ? kpi(sa.nombre, sa.hechos + ' / ' + sa.puntos + ' pts', sa.diasRestantes + ' día(s) restante(s)' + (sa.agregados ? ' · <span style="color:var(--amarillo)">+' + sa.agregados + ' agregados</span>' : ''))
+            : kpi('Sprint en curso', '—', 'ningún sprint iniciado')) +
+          kpi('Fin estimado', fin, finSub) +
+          kpi('Cambios de alcance', (d.cambios.neto > 0 ? '+' : '') + d.cambios.neto + ' pts', d.cambios.n + ' cambio(s)' + (d.cambios.sinVersion ? ' · <span style="color:var(--amarillo)">' + d.cambios.sinVersion + ' sin versionar</span>' : '')) +
+        '</div>' +
+        '<div class="card"><div class="page-head" style="margin-bottom:6px"><h3>Curva S' + U.ayuda('Puntos de la línea base ejecutados frente a lo planificado según las fechas comprometidas de cada historia.') + '</h3>' +
+          '<div class="legend small">' + A.graficos.leyenda(COLOR.plan, 'Planificado') + A.graficos.leyenda(COLOR.real, 'Ejecutado') +
+          (d.curva[0] && d.curva[0].original != null ? A.graficos.leyenda('#9a9a9a', 'Plan original', true) : '') + '</div></div>' +
+          '<div style="position:relative;height:280px"><canvas id="cvCurva" role="img" aria-label="Curva S planificado contra ejecutado"></canvas></div></div>' +
+        '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(340px,1fr));margin-top:16px">' +
+          '<div class="card"><div class="page-head" style="margin-bottom:6px"><h3>Burnup' + U.ayuda('La línea gris es el alcance comprometido: si sube, entraron historias nuevas. La azul es lo ejecutado. Cuando se juntan, se terminó.') + '</h3>' +
+            '<div class="legend small">' + A.graficos.leyenda(COLOR.alcance, 'Alcance', true) + A.graficos.leyenda(COLOR.plan, 'Ejecutado') + '</div></div>' +
+            '<div style="position:relative;height:230px"><canvas id="cvBurnup" role="img" aria-label="Burnup de alcance y puntos ejecutados"></canvas></div></div>' +
+          '<div class="card"><div class="page-head" style="margin-bottom:6px"><h3>Velocidad' + U.ayuda('Puntos comprometidos y completados en cada sprint cerrado. La velocidad alimenta el pronóstico de fin.') + '</h3>' +
+            '<div class="legend small"><span style="display:inline-flex;align-items:center;gap:6px;margin-left:14px"><i style="width:10px;height:10px;border-radius:2px;background:' + COLOR.comp + '"></i>Comprometido</span>' +
+            '<span style="display:inline-flex;align-items:center;gap:6px;margin-left:14px"><i style="width:10px;height:10px;border-radius:2px;background:' + COLOR.plan + '"></i>Completado</span></div></div>' +
+            (d.velocidad.length ? '<div style="position:relative;height:230px"><canvas id="cvVel" role="img" aria-label="Velocidad por sprint"></canvas></div>' : '<p class="muted" style="padding:40px 0;text-align:center">Aparece al cerrar el primer sprint.</p>') + '</div>' +
+        '</div>' +
+        '<details class="seccion" style="margin-top:16px"' + (d.pareto.length && dg.nivel !== 'verde' ? ' open' : '') + '><summary>Motivos de desfase<span class="muted">' + (d.pareto.length ? d.pareto.length + ' motivo(s), por puntos afectados' : 'ninguno registrado') + '</span></summary>' +
+          '<div class="cuerpo">' + paretoScrum(d.pareto) + '</div></details>' +
+        '<details class="seccion"><summary>Equipo<span class="muted">Daily ' + (d.cumplimientoDaily == null ? '—' : Math.round(d.cumplimientoDaily * 100) + '% al día') + ' · ' + d.impedimentos + ' impedimento(s) abierto(s)' +
+          (d.incidenciasAbiertas ? ' · ' + d.incidenciasAbiertas + ' incidencia(s)' : '') + '</span></summary><div class="cuerpo"><div class="btn-row">' +
+          '<button data-ir="daily">Ver daily</button><button data-ir="control">Ver incidencias</button></div></div></details>' +
+        (d.riesgos ? '<details class="seccion"><summary>Riesgos abiertos<span class="muted">' + d.riesgos.length + '</span></summary><div class="cuerpo">' + A.matrizRiesgos(d.riesgos) + '</div></details>' : '') +
+        '<details class="seccion"><summary>Datos de la curva<span class="muted">Tabla por semana</span></summary><div class="cuerpo"><div class="table-wrap" style="max-height:260px;overflow:auto">' + A.graficos.tablaCurva(d) + '</div></div></details>';
+      body.querySelectorAll('[data-ir]').forEach(function (b) { b.onclick = function () { recargar(pid, b.getAttribute('data-ir')); }; });
+      body.querySelectorAll('[data-claude]').forEach(function (b) { b.onclick = function () { A.llevarAClaude(pid, b.getAttribute('data-claude')); }; });
+      A.graficos.curvaS(d);
+      dibujarBurnup(d.burnup, d.hoy);
+      if (d.velocidad.length) dibujarVelocidad(d.velocidad);
+    });
+  };
+
+  function paretoScrum(lista) {
+    if (!lista.length) return '<p class="muted">Sin desfases. Cuando una historia se ejecuta tarde o pasa al siguiente sprint, su motivo aparece aquí.</p>';
+    const max = Math.max.apply(null, lista.map(function (x) { return x.unidades; }).concat([1]));
+    return lista.map(function (x) {
+      return '<div style="margin-bottom:10px"><div class="small" style="display:flex;justify-content:space-between;gap:8px"><span>' + esc(x.motivo) + '</span>' +
+        '<span class="muted" style="white-space:nowrap">' + x.unidades + ' pts · ' + x.dias + ' días · ' + (x.registros === 1 ? '1 vez' : x.registros + ' veces') + '</span></div>' +
+        '<div class="bar" style="height:10px;margin-top:3px"><span style="width:' + (x.unidades / max * 100).toFixed(1) + '%;background:' + COLOR.plan + '"></span></div></div>';
+    }).join('');
+  }
+
+  function dibujarBurnup(serie, hoy) {
+    const cv = document.getElementById('cvBurnup');
+    if (!cv || !window.Chart) return;
+    destruir('burnup');
+    const labels = serie.map(function (x) { return x.fecha; });
+    charts.burnup = new Chart(cv, {
+      type: 'line',
+      data: { labels: labels, datasets: [
+        { label: 'Alcance', data: serie.map(function (x) { return x.alcance; }), borderColor: COLOR.alcance, borderDash: [5, 4], borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, stepped: true },
+        { label: 'Ejecutado', data: serie.map(function (x) { return x.hecho; }), borderColor: COLOR.plan, backgroundColor: COLOR.plan, borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, stepped: true }
+      ] },
+      options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
+        scales: { x: eje(labels), y: { min: 0, grid: { color: '#eef2f7' }, border: { display: false }, ticks: { color: '#64748b', precision: 0 } } },
+        plugins: { legend: { display: false }, tooltip: Object.assign({ callbacks: { title: function (it) { return f(labels[it[0].dataIndex]); },
+          label: function (c) { return ' ' + c.dataset.label + ': ' + (c.parsed.y == null ? '—' : c.parsed.y + ' pts'); } } }, tooltip) } }
+    });
+  }
+
+  function dibujarVelocidad(v) {
+    const cv = document.getElementById('cvVel');
+    if (!cv || !window.Chart) return;
+    destruir('vel');
+    charts.vel = new Chart(cv, {
+      type: 'bar',
+      data: { labels: v.map(function (x) { return x.sprint; }), datasets: [
+        { label: 'Comprometido', data: v.map(function (x) { return x.comprometido; }), backgroundColor: COLOR.comp, borderRadius: 4, maxBarThickness: 26 },
+        { label: 'Completado', data: v.map(function (x) { return x.completado; }), backgroundColor: COLOR.plan, borderRadius: 4, maxBarThickness: 26 }
+      ] },
+      options: { responsive: true, maintainAspectRatio: false, animation: false,
+        scales: { x: { grid: { display: false }, ticks: { color: '#64748b' } }, y: { min: 0, grid: { color: '#eef2f7' }, border: { display: false }, ticks: { color: '#64748b', precision: 0 } } },
+        plugins: { legend: { display: false }, tooltip: Object.assign({ callbacks: { label: function (c) { return ' ' + c.dataset.label + ': ' + c.parsed.y + ' pts'; } } }, tooltip) } }
+    });
+  }
+
+  // ============================================================ TABLERO
+  A.tabs['SCRUM.tablero'] = function (body, det) {
+    const pid = det.proyecto.id;
+    return A.api('getTablero', { proyectoId: pid, sprintId: A.S.params.sprintId || '' }).then(function (t) {
+      if (!t.sprint) {
+        body.innerHTML = '<div class="card empty"><h3>Todavía no hay sprints</h3><p>Crea los sprints y asígnales historias en la pestaña Sprints.</p><button class="primary" id="irSpr">Ir a Sprints</button></div>';
+        on('irSpr', function () { recargar(pid, 'sprints'); });
+        return;
+      }
+      const s = t.sprint;
+      const total = t.columnas.reduce(function (a, c) { return a + c.puntos; }, 0);
+      const hechos = t.columnas[2].puntos;
+      body.innerHTML =
+        '<div class="page-head" style="margin-bottom:12px"><div><h3>' + esc(s.nombre) + ' <span class="tag ' + (s.estado === 'Activo' ? 'scrum' : 'gris') + '">' + esc(s.estado === 'Activo' ? 'En curso' : s.estado) + '</span></h3>' +
+          '<div class="small muted">' + f(s.fechaInicio) + ' → ' + f(s.fechaFin) + (s.diasRestantes != null ? ' · ' + s.diasRestantes + ' día(s) restante(s)' : '') + (s.objetivo ? ' · 🎯 ' + esc(s.objetivo) : '') + '</div></div>' +
+          '<div style="display:flex;gap:12px;align-items:center"><div style="width:180px"><div class="small muted">' + hechos + ' de ' + total + ' pts ejecutados</div>' +
+            '<div class="bar"><span style="width:' + (total ? hechos / total * 100 : 0) + '%"></span></div></div>' +
+          '<select id="selSpr" aria-label="Sprint" style="width:auto">' + U.opciones(t.sprints.map(function (x) { return { v: x.id, t: x.nombre + (x.estado === 'Activo' ? ' (en curso)' : '') }; }), s.id) + '</select></div></div>' +
+        (s.estado === 'Planificado' ? '<div class="card" style="margin-bottom:12px;padding:10px 16px;background:var(--scrum-soft)">Este sprint aún no empezó. Inícialo en la pestaña Sprints para mover las tarjetas.</div>' : '') +
+        '<div class="kanban">' + t.columnas.map(function (c) {
+          return '<div class="kcol" data-col="' + esc(c.estado) + '"><header><span>' + esc(c.estado) + ' <span class="muted">' + c.historias.length + '</span></span><span class="small muted">' + c.puntos + ' pts</span></header>' +
+            c.historias.map(tarjeta).join('') + '</div>';
+        }).join('') + '</div>' +
+        '<p class="small muted" style="margin-top:10px">Arrastra las tarjetas entre columnas o ábrelas para moverlas. ⏱ días en la etapa · ⛔ impedimento en el daily · borde rojo: pasó su fecha comprometida.</p>';
+      document.getElementById('selSpr').onchange = function () { recargar(pid, 'tablero', { sprintId: this.value }); };
+      const cards = {};
+      t.columnas.forEach(function (c) { c.historias.forEach(function (h) { cards[h.id] = h; }); });
+      body.querySelectorAll('.kcard').forEach(function (el) {
+        const h = cards[el.getAttribute('data-h')];
+        el.onclick = function () { modalTarjeta(pid, t, h); };
+        if (h.puedeMover || t.permisos.observar) {
+          el.setAttribute('draggable', 'true');
+          el.addEventListener('dragstart', function (e) { e.dataTransfer.setData('text/plain', h.id); e.dataTransfer.effectAllowed = 'move'; });
+        }
+      });
+      body.querySelectorAll('.kcol').forEach(function (col) {
+        col.addEventListener('dragover', function (e) { e.preventDefault(); col.classList.add('sobre'); });
+        col.addEventListener('dragleave', function () { col.classList.remove('sobre'); });
+        col.addEventListener('drop', function (e) {
+          e.preventDefault(); col.classList.remove('sobre');
+          const h = cards[e.dataTransfer.getData('text/plain')];
+          if (h && h.estado !== col.getAttribute('data-col')) mover(pid, t, h, col.getAttribute('data-col'));
+        });
+      });
+    });
+  };
+
+  function tarjeta(h) {
+    const umbral = 3;
+    return '<div class="kcard' + (h.vencida ? ' vencida' : '') + (h.mia ? ' mia' : '') + '" data-h="' + esc(h.id) + '" tabindex="0">' +
+      (h.codigo ? '<div class="small muted">' + esc(h.codigo) + '</div>' : '') +
+      '<div class="kt">' + esc(h.titulo) + '</div>' +
+      (h.estado === 'Observado' && h.observacion ? '<div class="small" style="color:#92400e;margin-top:4px">“' + esc(h.observacion) + '”</div>' : '') +
+      '<div class="kf"><span class="pts">' + (h.puntos === '' || h.puntos == null ? '?' : h.puntos) + '</span>' +
+        (h.responsable ? '<span class="avatar" title="' + esc(h.responsable) + '">' + esc(iniciales(h.responsable)) + '</span>' : '') +
+        (h.tareas ? '<span title="Tareas">✓ ' + h.tareasHechas + '/' + h.tareas + '</span>' : '') +
+        (h.estado !== 'Ejecutado' && h.estado !== 'Planificado' ? '<span title="Días hábiles en esta etapa" style="' + (h.diasEnEstado > umbral ? 'color:var(--amarillo);font-weight:600' : '') + '">⏱ ' + h.diasEnEstado + 'd</span>' : '') +
+        (h.vecesArrastrada ? '<span title="Veces que pasó al siguiente sprint">↻' + h.vecesArrastrada + '</span>' : '') +
+        (h.impedimento && h.estado !== 'Ejecutado' ? '<span title="' + esc(h.impedimento) + '" style="color:var(--rojo)">⛔</span>' : '') +
+        (h.fechaFinPlan ? '<span style="margin-left:auto">' + f(h.fechaFinPlan).substring(0, 5) + '</span>' : '') +
+      '</div></div>';
+  }
+
+  /** Mueve una tarjeta; pide comentario (Observado) o motivo (ejecutada con atraso) solo cuando hace falta. */
+  function mover(pid, t, h, a, extra) {
+    if (a === 'Observado' && !(extra && extra.comentario)) {
+      U.modal('¿Qué se observó?', '<p class="muted small">La historia vuelve al equipo y sus puntos dejan de contar como ejecutados.</p><textarea name="comentario" required minlength="5" placeholder="Por ejemplo: no se ve bien en el celular"></textarea>',
+        { okText: 'Marcar observada', onOk: function (root) { return mover(pid, t, h, a, { comentario: U.leerForm(root).comentario }); } });
+      return Promise.resolve(false);
+    }
+    return A.api('moverHistoria', Object.assign({ id: h.id, a: a, actualizado: h.actualizado }, extra || {})).then(function (r) {
+      if (r && r.requiereMotivo) {
+        U.modal('Ejecutada con atraso', '<p>' + esc(r.mensaje) + '</p><div class="form"><div class="full"><label>Motivo *</label><select name="motivoId" required>' +
+          U.opciones(t.motivos.map(function (m) { return { v: m.id, t: m.motivo }; }), '', true) + '</select></div>' +
+          '<div class="full"><label>Comentario</label><input type="text" name="comentario" maxlength="300"></div></div>',
+          { okText: 'Guardar', onOk: function (root) { const d = U.leerForm(root); return mover(pid, t, h, a, d); } });
+        return false;
+      }
+      U.toast(a === 'Ejecutado' ? '¡Historia ejecutada!' : 'Movida a ' + a, 'ok');
+      recargar(pid, 'tablero', { sprintId: t.sprint.id });
+      return true;
+    }).catch(function (e) { U.err(e); return false; });
+  }
+
+  function modalTarjeta(pid, t, h) {
+    A.api('getBacklog', { proyectoId: pid }).then(function (b) {
+      const full = b.historias.filter(function (x) { return x.id === h.id; })[0];
+      const botones = (h.puedeMover || t.permisos.observar) && t.sprint.estado === 'Activo' ? ETAPAS.filter(function (e) { return e !== h.estado; }) : [];
+      const m = U.modal(h.titulo,
+        '<div class="small muted" style="margin-bottom:8px">' + esc(full.codigo || full.id) + ' · ' + esc(full.estado) + ' · ' + (full.puntos === '' ? 'sin estimar' : full.puntos + ' pts') +
+          (full.responsable ? ' · ' + esc(full.responsable) : '') + '</div>' +
+        historiaTexto(full) + tareasHtml(full, h.puedeMover) +
+        (botones.length ? '<div style="margin-top:14px"><label>Mover a</label><div class="btn-row">' + botones.map(function (e) {
+          return '<button data-mv="' + esc(e) + '"' + (e === 'Ejecutado' ? ' class="primary"' : '') + '>' + esc(e) + '</button>';
+        }).join('') + '</div></div>' : ''),
+        { extra: b.permisos.editar ? [{ texto: 'Editar historia', onClick: function (mm, cerrar) { cerrar(); modalHistoria(pid, b, full, 'tablero'); } }] : [] });
+      m.querySelectorAll('[data-mv]').forEach(function (btn) {
+        btn.onclick = function () { m.remove(); mover(pid, t, h, btn.getAttribute('data-mv')); };
+      });
+      enlazarTareas(m, full, function () { m.remove(); modalTarjeta(pid, t, h); });
+    }).catch(U.err);
+  }
+
+  function historiaTexto(h) {
+    const partes = [];
+    if (h.como || h.quiero || h.para) {
+      partes.push('<p style="margin:0 0 8px">' + (h.como ? '<b>Como</b> ' + esc(h.como) + ', ' : '') + (h.quiero ? '<b>quiero</b> ' + esc(h.quiero) : '') + (h.para ? ', <b>para</b> ' + esc(h.para) : '') + '</p>');
+    }
+    if (h.criterios) partes.push('<div class="small"><b>Criterios de aceptación</b><ul style="margin:4px 0 0 18px;padding:0">' +
+      String(h.criterios).split(/\n+/).filter(Boolean).map(function (c) { return '<li>' + esc(c.replace(/^[-•*]\s*/, '')) + '</li>'; }).join('') + '</ul></div>');
+    return partes.join('') || '<p class="muted">Sin descripción.</p>';
+  }
+
+  function tareasHtml(h, editable) {
+    if (!h.tareas.length && !editable) return '';
+    return '<div style="margin-top:12px"><label>Tareas (' + h.tareasHechas + '/' + h.tareas.length + ')</label>' +
+      h.tareas.map(function (x) {
+        return '<div style="display:flex;align-items:center;gap:8px;padding:3px 0"><label class="check" style="flex:1"><input type="checkbox" data-tarea="' + esc(x.id) + '"' + (x.hecha ? ' checked' : '') + (editable ? '' : ' disabled') + '> ' +
+          '<span style="' + (x.hecha ? 'text-decoration:line-through;color:var(--muted)' : '') + '">' + esc(x.descripcion) + '</span></label>' +
+          (editable ? '<button class="link small" data-deltarea="' + esc(x.id) + '" aria-label="Quitar tarea">✕</button>' : '') + '</div>';
+      }).join('') +
+      (editable ? '<div style="display:flex;gap:6px;margin-top:6px"><input type="text" id="nuevaTarea" placeholder="Nueva tarea y Enter" maxlength="300"><button id="btnTarea">Agregar</button></div>' : '') + '</div>';
+  }
+
+  function enlazarTareas(m, h, refrescar) {
+    m.querySelectorAll('[data-tarea]').forEach(function (cb) {
+      cb.onchange = function () { A.api('saveTarea', { historiaId: h.id, id: cb.getAttribute('data-tarea'), hecha: cb.checked }).then(refrescar).catch(U.err); };
+    });
+    m.querySelectorAll('[data-deltarea]').forEach(function (b) {
+      b.onclick = function () { A.api('deleteTarea', { id: b.getAttribute('data-deltarea') }).then(refrescar).catch(U.err); };
+    });
+    const inp = m.querySelector('#nuevaTarea'), btn = m.querySelector('#btnTarea');
+    if (!inp) return;
+    const agregar = function () {
+      if (inp.value.trim().length < 2) return;
+      A.api('saveTarea', { historiaId: h.id, descripcion: inp.value.trim() }).then(refrescar).catch(U.err);
+    };
+    btn.onclick = agregar;
+    inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); agregar(); } });
+  }
+
+  // ============================================================ BACKLOG
+  A.tabs['SCRUM.backlog'] = function (body, det) {
+    const pid = det.proyecto.id;
+    const filtro = A.S.params.filtro || 'todas';
+    return A.api('getBacklog', { proyectoId: pid }).then(function (b) {
+      const filtros = [['todas', 'Todas'], ['backlog', 'Sin sprint'], ['borradores', 'Por aprobar'], ['sprints', 'En sprints'], ['hechas', 'Ejecutadas']];
+      const lista = b.historias.filter(function (h) {
+        if (filtro === 'backlog') return !h.sprintId && h.estado !== 'Ejecutado';
+        if (filtro === 'borradores') return !h.aprobada;
+        if (filtro === 'sprints') return !!h.sprintId && h.estado !== 'Ejecutado';
+        if (filtro === 'hechas') return h.estado === 'Ejecutado';
+        return true;
+      });
+      const puntos = b.historias.filter(function (h) { return h.estado !== 'Ejecutado'; }).reduce(function (a, h) { return a + (Number(h.puntos) || 0); }, 0);
+      const arrastrable = b.permisos.editar && filtro === 'todas';
+      body.innerHTML =
+        '<div class="page-head" style="margin-bottom:12px"><div class="chips">' + filtros.map(function (x) {
+          const n = x[0] === 'borradores' ? b.historias.filter(function (h) { return !h.aprobada; }).length : null;
+          return '<button data-f="' + x[0] + '" class="' + (x[0] === filtro ? 'on' : '') + '">' + esc(x[1]) + (n ? ' (' + n + ')' : '') + '</button>';
+        }).join('') + '</div><div class="btn-row">' +
+          (b.permisos.crear ? '<button id="btnHistClaude" title="Convierte un requerimiento o acta en historias con tu Claude">✦ Redactar con Claude</button>' : '') +
+          (b.permisos.editar ? '<button id="btnEpicas">Épicas</button>' : '') +
+          (b.permisos.editar && b.permisos.planificar ? '<button id="btnTrello">Importar de Trello</button>' : '') +
+        '</div></div>' +
+        (b.permisos.crear ? '<div class="card" style="margin-bottom:12px;padding:10px 12px;display:flex;gap:8px"><input type="text" id="qAdd" maxlength="200" placeholder="Nueva historia: escribe el título y presiona Enter' +
+          (b.permisos.editar ? '' : ' (quedará como borrador hasta que el PO la apruebe)') + '"><button id="btnAddFull">Con detalle…</button></div>' : '') +
+        '<div class="card" style="padding:4px 8px">' +
+          (lista.length ? lista.map(function (h, k) {
+            return '<div class="blrow" data-h="' + esc(h.id) + '"' + (arrastrable ? ' draggable="true"' : '') + '>' +
+              '<span class="handle">' + (arrastrable ? '⠿' : '') + '</span><span class="small muted c-ord">' + (k + 1) + '</span>' +
+              '<div style="min-width:0"><div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (h.codigo ? '<span class="muted small">' + esc(h.codigo) + '</span> ' : '') + esc(h.titulo) + '</div>' +
+                '<div class="small muted">' + [h.epica, h.release, h.responsable, h.estado !== 'Planificado' ? h.estado : ''].filter(Boolean).map(esc).join(' · ') + '</div></div>' +
+              '<span>' + (!h.aprobada && b.permisos.editar ? '<button class="small" data-aprobar="' + esc(h.id) + '">Aprobar</button>' : dorTag(h.dor)) + '</span>' +
+              '<span class="pts" title="Puntos">' + (h.puntos === '' || h.puntos == null ? '?' : h.puntos) + '</span>' +
+              '<span class="small muted c-pri">' + esc(h.prioridad) + '</span>' +
+              '<span class="small c-spr">' + (h.sprint ? '<span class="tag ' + (h.sprintEstado === 'Activo' ? 'scrum' : 'gris') + '">' + esc(h.sprint) + '</span>' : '<span class="muted">Backlog</span>') + '</span></div>';
+          }).join('') : '<p class="muted" style="padding:20px;text-align:center">' + (b.historias.length ? 'No hay historias con este filtro.' : 'El backlog está vacío. Escribe la primera historia arriba.') + '</p>') +
+        '</div>' +
+        '<p class="small muted" style="margin-top:8px">' + b.historias.length + ' historia(s) · ' + puntos + ' pts pendientes' + (arrastrable ? ' · arrastra ⠿ para cambiar la prioridad' : '') + '</p>';
+
+      body.querySelectorAll('[data-f]').forEach(function (x) { x.onclick = function () { recargar(pid, 'backlog', { filtro: x.getAttribute('data-f') }); }; });
+      const q = document.getElementById('qAdd');
+      if (q) q.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter' || q.value.trim().length < 3) return;
+        A.api('saveHistoria', { proyectoId: pid, titulo: q.value.trim() }).then(function (r) {
+          U.toast(r.historia.aprobada ? 'Historia agregada: estímala y escribe su criterio' : 'Borrador enviado al Product Owner', 'ok'); recargar(pid, 'backlog', { filtro: filtro });
+        }).catch(U.err);
+      });
+      on('btnAddFull', function () { modalHistoria(pid, b, null, 'backlog'); });
+      on('btnEpicas', function () { modalEpicas(pid, b); });
+      on('btnHistClaude', function () { A.llevarAClaude(pid, 'historias'); });
+      on('btnTrello', function () { modalTrello(pid, det); });
+      body.querySelectorAll('[data-aprobar]').forEach(function (x) {
+        x.onclick = function (e) { e.stopPropagation(); A.api('aprobarHistoria', { id: x.getAttribute('data-aprobar') }).then(function () { U.toast('Aprobada', 'ok'); recargar(pid, 'backlog', { filtro: filtro }); }).catch(U.err); };
+      });
+      body.querySelectorAll('.blrow').forEach(function (row) {
+        row.onclick = function () { modalHistoria(pid, b, b.historias.filter(function (h) { return h.id === row.getAttribute('data-h'); })[0], 'backlog'); };
+      });
+      if (arrastrable) habilitarOrden(body, pid, b);
+    });
+  };
+
+  function habilitarOrden(body, pid, b) {
+    let origen = null;
+    body.querySelectorAll('.blrow').forEach(function (row) {
+      row.addEventListener('dragstart', function () { origen = row; row.classList.add('arrastrando'); });
+      row.addEventListener('dragend', function () { row.classList.remove('arrastrando'); body.querySelectorAll('.destino').forEach(function (x) { x.classList.remove('destino'); }); });
+      row.addEventListener('dragover', function (e) { e.preventDefault(); row.classList.add('destino'); });
+      row.addEventListener('dragleave', function () { row.classList.remove('destino'); });
+      row.addEventListener('drop', function (e) {
+        e.preventDefault();
+        if (!origen || origen === row) return;
+        row.parentNode.insertBefore(origen, row);
+        const ids = Array.prototype.map.call(body.querySelectorAll('.blrow'), function (r) { return r.getAttribute('data-h'); });
+        A.api('ordenarBacklog', { proyectoId: pid, ids: ids }).then(function () { U.toast('Prioridad actualizada', 'ok'); recargar(pid, 'backlog'); }).catch(U.err);
+      });
+    });
+  }
+
+  function modalHistoria(pid, b, h, volver) {
+    const editable = !h || h.editable;
+    const roles = b.rolesUsuario.slice();
+    if (h && h.como && roles.indexOf(h.como) < 0) roles.push(h.como);
+    const max = b.puntosMax || 13;
+    const miembros = (A.S.ultimoDetalle && A.S.ultimoDetalle.miembros) || [];
+    const dis = editable ? '' : ' disabled';
+    const m = U.modal(h ? (editable ? 'Historia de usuario' : h.titulo) : 'Nueva historia de usuario',
+      (h && !h.aprobada ? '<div class="card" style="padding:8px 12px;margin-bottom:10px;background:#f8fafc" ><span class="dor Borrador">Borrador</span> <span class="small muted">Propuesta de ' + esc(h.creadoPor) + '. El Product Owner la aprueba para que pueda entrar a un sprint.</span></div>' : '') +
+      '<div class="form">' +
+        '<div class="full"><label>Título *</label><input type="text" name="titulo" required minlength="3" maxlength="200" value="' + esc(h && h.titulo) + '"' + dis + '></div>' +
+        '<div><label>Como… ' + U.ayuda('El tipo de usuario que se beneficia. Elige uno de la lista o agrega uno nuevo.') + '</label><select name="comoSel"' + dis + '>' +
+          U.opciones(roles.concat(['+ Otro…']), h ? h.como : '', true) + '</select><input type="text" name="comoOtro" placeholder="Nuevo tipo de usuario" maxlength="120" style="display:none;margin-top:6px"></div>' +
+        '<div><label>Épica</label><select name="epicaId"' + dis + '>' + U.opciones(b.epicas.map(function (e) { return { v: e.id, t: e.nombre }; }), h ? h.epicaId : '', true) + '</select></div>' +
+        '<div class="full"><label>…quiero</label><textarea name="quiero" rows="2" maxlength="1000"' + dis + '>' + esc(h && h.quiero) + '</textarea></div>' +
+        '<div class="full"><label>…para</label><input type="text" name="para" maxlength="1000" value="' + esc(h && h.para) + '"' + dis + '></div>' +
+        '<div class="full"><label>Criterios de aceptación ' + U.ayuda('Uno por línea. Sin criterio, la historia no está lista para un sprint.') + '</label><textarea name="criterios" rows="3" maxlength="3000" placeholder="Uno por línea"' + dis + '>' + esc(h && h.criterios) + '</textarea></div>' +
+        '<div><label>Puntos ' + U.ayuda('Esfuerzo relativo (Fibonacci). Más de ' + max + ' puntos: conviene dividirla.') + '</label><select name="puntos"' + (editable && (!h || b.permisos.editar) ? '' : ' disabled') + '>' +
+          '<option value="">Sin estimar</option>' + U.opciones(A.S.cat.fibonacci.map(String), h && h.puntos !== '' && h.puntos != null ? String(h.puntos) : '__') + '</select><div class="hint" id="avisoPts" style="color:var(--amarillo)"></div></div>' +
+        '<div><label>Prioridad ' + U.ayuda('Must: imprescindible · Should: importante · Could: deseable · Won\'t: no por ahora.') + '</label><select name="prioridad"' + dis + '>' + U.opciones(A.S.cat.prioridad, h ? h.prioridad : 'Should') + '</select></div>' +
+      '</div>' +
+      '<details class="seccion" style="margin-top:12px"><summary>Más datos<span class="muted">Responsable, código, versión</span></summary><div class="cuerpo"><div class="form">' +
+        '<div><label>Responsable</label><select name="responsableEmail"' + dis + '>' + U.opciones(miembros.map(function (x) { return { v: x.email, t: x.nombre || x.email }; }), h ? h.responsableEmail : '', true) + '</select></div>' +
+        '<div><label>Código</label><input type="text" name="codigo" maxlength="30" placeholder="PB-01" value="' + esc(h && h.codigo) + '"' + dis + '></div>' +
+        '<div><label>Versión / release</label><input type="text" name="release" maxlength="40" placeholder="v1.0" value="' + esc(h && h.release) + '"' + dis + '></div>' +
+        (h && h.sprintEstado === 'Activo' ? '<div class="full"><label>Justificación (si cambias los puntos)</label><input type="text" name="justificacion" maxlength="500" placeholder="El sprint está en curso: reestimar es un cambio de alcance"></div>' : '') +
+      '</div></div></details>' +
+      (h ? tareasHtml(h, editable) : ''),
+      { onOk: editable ? function (root) {
+          const d = U.leerForm(root);
+          d.como = d.comoSel === '+ Otro…' ? d.comoOtro : d.comoSel;
+          delete d.comoSel; delete d.comoOtro;
+          d.proyectoId = pid;
+          if (h) { d.id = h.id; d.actualizado = h.actualizado || h.creado; }
+          if (!b.permisos.editar && h) delete d.puntos;
+          return A.api('saveHistoria', d).then(function (r) {
+            U.toast(r.advertencias && r.advertencias.length ? r.advertencias[0] : 'Historia guardada', r.advertencias && r.advertencias.length ? '' : 'ok');
+            recargar(pid, volver);
+          });
+        } : null,
+        extra: [].concat(h && !h.aprobada && b.permisos.editar ? [{ texto: 'Aprobar', onClick: function (mm, cerrar) {
+          A.api('aprobarHistoria', { id: h.id }).then(function () { cerrar(); U.toast('Aprobada', 'ok'); recargar(pid, volver); }).catch(U.err);
+        } }] : [], h && editable && !h.sprintId ? [{ texto: 'Eliminar', clase: 'danger', onClick: function (mm, cerrar) {
+          A.api('deleteHistoria', { id: h.id }).then(function () { cerrar(); U.toast('Historia eliminada', 'ok'); recargar(pid, volver); }).catch(U.err);
+        } }] : []) });
+    const sel = m.querySelector('[name=comoSel]'), otro = m.querySelector('[name=comoOtro]');
+    sel.onchange = function () { otro.style.display = sel.value === '+ Otro…' ? '' : 'none'; if (sel.value === '+ Otro…') otro.focus(); };
+    const pts = m.querySelector('[name=puntos]'), aviso = m.querySelector('#avisoPts');
+    const revisar = function () { aviso.textContent = Number(pts.value) > max ? 'Es grande: considera dividirla en historias de hasta ' + max + ' puntos.' : ''; };
+    pts.onchange = revisar; revisar();
+    if (h) enlazarTareas(m, h, function () { m.remove(); A.api('getBacklog', { proyectoId: pid }).then(function (nb) { modalHistoria(pid, nb, nb.historias.filter(function (x) { return x.id === h.id; })[0], volver); }); });
+  }
+
+  function modalEpicas(pid, b) {
+    U.modal('Épicas', '<p class="muted small">Agrupan historias relacionadas (por ejemplo, un módulo del sistema).</p>' +
+      (b.epicas.length ? b.epicas.map(function (e) {
+        const n = b.historias.filter(function (h) { return h.epicaId === e.id; }).length;
+        return '<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #f1f5f9"><input type="text" value="' + esc(e.nombre) + '" data-epi="' + esc(e.id) + '" maxlength="120">' +
+          '<span class="small muted" style="white-space:nowrap">' + n + ' hist.</span>' + (n ? '' : '<button class="link danger" data-delepi="' + esc(e.id) + '" aria-label="Eliminar épica">✕</button>') + '</div>';
+      }).join('') : '<p class="muted">Aún no hay épicas.</p>') +
+      '<div style="display:flex;gap:8px;margin-top:10px"><input type="text" name="nueva" placeholder="Nueva épica" maxlength="120"></div>',
+      { okText: 'Guardar', onOk: function (root) {
+          const tareas = [];
+          root.querySelectorAll('[data-epi]').forEach(function (i) {
+            const e = b.epicas.filter(function (x) { return x.id === i.getAttribute('data-epi'); })[0];
+            if (i.value.trim() && i.value.trim() !== e.nombre) tareas.push(A.api('saveEpica', { proyectoId: pid, id: e.id, nombre: i.value.trim() }));
+          });
+          const n = root.querySelector('[name=nueva]').value.trim();
+          if (n) tareas.push(A.api('saveEpica', { proyectoId: pid, nombre: n }));
+          return Promise.all(tareas).then(function () { recargar(pid, 'backlog'); });
+        } });
+    document.querySelectorAll('[data-delepi]').forEach(function (x) {
+      x.onclick = function () { A.api('deleteEpica', { id: x.getAttribute('data-delepi') }).then(function () { document.querySelector('.overlay').remove(); recargar(pid, 'backlog'); }).catch(U.err); };
+    });
+  }
+
+  // ------------------------------------------------------------ importación desde Trello
+  const PRIORIDAD_TRELLO = { alta: 'Must', media: 'Should', baja: 'Could', critica: 'Must', 'crítica': 'Must' };
+
+  function fechaLocal(iso) {
+    if (!iso) return '';
+    try { return new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/La_Paz' }); } catch (e) { return String(iso).substring(0, 10); }
+  }
+  function restarHabiles(fecha, n, dias) {
+    const d = new Date(fecha + 'T12:00:00');
+    let k = n;
+    while (k > 0) { d.setDate(d.getDate() - 1); const w = d.getDay() === 0 ? 7 : d.getDay(); if (dias.indexOf(w) >= 0) k--; }
+    return d.toISOString().substring(0, 10);
+  }
+  function sumarDias(fecha, n) { const d = new Date(fecha + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().substring(0, 10); }
+
+  /** Interpreta el JSON exportado por Trello (Menú del tablero → Imprimir, exportar y compartir → Exportar como JSON). */
+  function interpretarTrello(json) {
+    if (!json || !Array.isArray(json.cards) || !Array.isArray(json.lists)) throw new Error('El archivo no parece una exportación JSON de Trello.');
+    const listas = {}, miembros = {}, etiquetas = {}, checklists = {};
+    json.lists.forEach(function (l) { if (!l.closed) listas[l.id] = l.name; });
+    (json.members || []).forEach(function (m) { miembros[m.id] = m.fullName || m.username; });
+    (json.labels || []).forEach(function (l) { etiquetas[l.id] = l.name; });
+    (json.checklists || []).forEach(function (c) { (checklists[c.idCard] = checklists[c.idCard] || []).push(c); });
+    const tarjetas = json.cards.filter(function (c) { return !c.closed && listas[c.idList]; }).map(function (c) {
+      let nombre = String(c.name || '').trim();
+      const r = { trelloId: c.id, lista: listas[c.idList], miembros: (c.idMembers || []).map(function (id) { return { id: id, nombre: miembros[id] || id }; }) };
+      let m = nombre.match(/^\s*Sprint\s*(\d+)\b\s*[·\-–|:]?\s*/i);
+      if (m) { r.sprintNumero = Number(m[1]); nombre = nombre.substring(m[0].length); }
+      m = nombre.match(/^\(?(\d+(?:\.\d+)?)\)\s*|^\[(\d+)\]\s*/);
+      if (m) { r.puntos = Number(m[1] || m[2]); nombre = nombre.substring(m[0].length); }
+      m = nombre.match(/^([A-Z]{1,6}-\d+)\s*[·\-–|:]?\s*/);
+      if (m) { r.codigo = m[1]; nombre = nombre.substring(m[0].length); }
+      m = nombre.match(/\s*\((v[\d.]+)\)\s*$/i);
+      if (m) { r.release = m[1]; nombre = nombre.substring(0, nombre.length - m[0].length); }
+      r.titulo = nombre.replace(/^[\s·\-–|:]+|[\s·\-–|:]+$/g, '') || String(c.name).trim();
+      // Descripción "Clave: valor"
+      const desc = String(c.desc || '');
+      const campos = {};
+      desc.split(/\n/).forEach(function (l) {
+        const k = l.match(/^\s*([A-Za-zÁÉÍÓÚáéíóúñÑ ]{3,30}):\s*(.+)$/);
+        if (k) campos[k[1].trim().toLowerCase()] = k[2].trim();
+      });
+      const g = function () { for (let i = 0; i < arguments.length; i++) if (campos[arguments[i]]) return campos[arguments[i]]; return ''; };
+      r.epica = g('módulo', 'modulo', 'épica', 'epica') || ((c.idLabels || []).map(function (id) { return etiquetas[id]; }).filter(Boolean)[0] || '');
+      r.prioridad = PRIORIDAD_TRELLO[String(g('prioridad')).split(/[\s(]/)[0].toLowerCase()] || 'Should';
+      r.como = g('como');
+      r.quiero = g('requerimiento', 'quiero', 'descripción', 'descripcion') || (Object.keys(campos).length ? '' : desc.trim());
+      r.para = g('para');
+      r.criterios = g('criterio de aceptación', 'criterio de aceptacion', 'criterios de aceptación', 'criterios de aceptacion', 'criterios', 'criterio');
+      if (!r.puntos && g('puntos')) r.puntos = Number(g('puntos'));
+      r.fechaFinPlan = c.due ? fechaLocal(c.due) : '';
+      r.tareas = [];
+      (checklists[c.id] || []).forEach(function (cl) { (cl.checkItems || []).forEach(function (it) { r.tareas.push({ descripcion: it.name, hecha: it.state === 'complete' }); }); });
+      return r;
+    });
+    return { nombre: json.name || '', listas: Object.keys(listas).map(function (k) { return listas[k]; }), tarjetas: tarjetas,
+      miembros: Object.keys(miembros).map(function (k) { return { id: k, nombre: miembros[k] }; }) };
+  }
+
+  function modalTrello(pid, det) {
+    const pr = det.proyecto;
+    const dias = String(pr.diasHabiles || '1,2,3,4,5').split(',').map(Number);
+    const dur = Number(pr.duracionSprintDias) || 5;
+    const m = U.modal('Importar desde Trello',
+      '<ol class="small muted" style="margin:0 0 10px 18px;padding:0"><li>En Trello abre el tablero → <b>Menú</b> → <b>Imprimir, exportar y compartir</b> → <b>Exportar como JSON</b>.</li>' +
+      '<li>Guarda el archivo y selecciónalo aquí. Nada se guarda hasta que confirmes.</li></ol>' +
+      '<input type="file" id="fTrello" accept=".json,application/json"><div id="prevTrello" style="margin-top:12px"></div>',
+      { okText: 'Importar', onOk: function (root) {
+          if (!m._datos) { U.toast('Primero selecciona el archivo.', 'error'); return false; }
+          const d = m._datos;
+          const mapa = {};
+          root.querySelectorAll('[data-lista]').forEach(function (s) { mapa[s.getAttribute('data-lista')] = s.value; });
+          const resp = {};
+          root.querySelectorAll('[data-miembro]').forEach(function (s) { resp[s.getAttribute('data-miembro')] = s.value; });
+          const sprints = [];
+          root.querySelectorAll('[data-spr]').forEach(function (row) {
+            sprints.push({ numero: Number(row.getAttribute('data-spr')), fechaInicio: row.querySelector('[data-ini]').value, fechaFin: row.querySelector('[data-fin]').value });
+          });
+          const defPts = root.querySelector('#ptsDef').value;
+          const historias = d.tarjetas.filter(function (t) { return mapa[t.lista] !== 'IGNORAR'; }).map(function (t) {
+            const dest = mapa[t.lista];
+            const r = Object.assign({}, t, { estado: dest === 'BACKLOG' ? 'Planificado' : dest, sprintNumero: dest === 'BACKLOG' ? null : t.sprintNumero,
+              puntos: t.puntos != null && t.puntos !== '' ? t.puntos : defPts,
+              responsableEmail: t.miembros.length ? (resp[t.miembros[0].id] || '') : '' });
+            delete r.lista; delete r.miembros;
+            return r;
+          });
+          return A.api('importarTrello', { proyectoId: pid, sprints: sprints, historias: historias }).then(function (r) {
+            U.toast(r.importadas + ' historia(s) importadas · ' + r.sprints + ' sprint(s) · ' + r.epicas + ' épica(s)', 'ok');
+            if (r.advertencias.length) U.modal('Importación completada con avisos', '<ul class="small">' + r.advertencias.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') + '</ul>', {});
+            recargar(pid, 'backlog');
+          });
+        } });
+    m.querySelector('#fTrello').onchange = function (e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const rd = new FileReader();
+      rd.onload = function () {
+        try {
+          const d = interpretarTrello(JSON.parse(rd.result));
+          m._datos = d;
+          vistaPrevia(m, d, dias, dur);
+        } catch (er) { m.querySelector('#prevTrello').innerHTML = '<p style="color:var(--rojo)">' + esc(er.message) + '</p>'; m._datos = null; }
+      };
+      rd.readAsText(file);
+    };
+  }
+
+  function vistaPrevia(m, d, dias, dur) {
+    const auto = function (nombre) {
+      const n = nombre.toLowerCase();
+      const hit = ETAPAS.filter(function (e) { return e.toLowerCase() === n; })[0];
+      if (hit) return hit;
+      if (/hecho|done|termin|ejecut|complet/.test(n)) return 'Ejecutado';
+      if (/curso|progres|doing|haciendo/.test(n)) return 'En Progreso';
+      if (/observ|revis|review|qa/.test(n)) return 'Observado';
+      if (/backlog|idea|pendiente|por hacer/.test(n)) return 'BACKLOG';
+      return 'Planificado';
+    };
+    // Sprints detectados: fin = vencimiento más tardío de sus tarjetas; inicio = día siguiente al fin anterior
+    const porSprint = {};
+    d.tarjetas.forEach(function (t) { if (t.sprintNumero) { const s = porSprint[t.sprintNumero] = porSprint[t.sprintNumero] || { n: t.sprintNumero, fin: '', tarjetas: 0 }; s.tarjetas++; if (t.fechaFinPlan > s.fin) s.fin = t.fechaFinPlan; } });
+    const nums = Object.keys(porSprint).map(Number).sort(function (a, b) { return a - b; });
+    let finAnt = '';
+    nums.forEach(function (n) {
+      const s = porSprint[n];
+      if (!s.fin) s.fin = finAnt ? sumarDias(finAnt, Math.round(dur * 7 / 5)) : hoyStr();
+      s.ini = finAnt && finAnt < s.fin ? sumarDias(finAnt, 1) : restarHabiles(s.fin, dur - 1, dias);
+      finAnt = s.fin;
+    });
+    const miembrosP = (A.S.ultimoDetalle && A.S.ultimoDetalle.miembros) || [];
+    const sinPts = d.tarjetas.filter(function (t) { return t.puntos == null || t.puntos === ''; }).length;
+    const sinSprint = d.tarjetas.filter(function (t) { return !t.sprintNumero; });
+    m.querySelector('#prevTrello').innerHTML =
+      '<div class="card" style="padding:10px 14px;background:var(--surface-2)"><b>' + esc(d.nombre || 'Tablero') + '</b> · ' + d.tarjetas.length + ' tarjeta(s) · ' + nums.length + ' sprint(s) detectado(s)</div>' +
+      '<h3 style="margin:14px 0 6px">Listas → etapa</h3><div class="form">' + d.listas.map(function (l) {
+        const n = d.tarjetas.filter(function (t) { return t.lista === l; }).length;
+        return '<div><label>' + esc(l) + ' <span class="muted">(' + n + ')</span></label><select data-lista="' + esc(l) + '">' +
+          U.opciones([{ v: 'BACKLOG', t: 'Backlog (sin sprint)' }].concat(ETAPAS.map(function (e) { return { v: e, t: e }; }), [{ v: 'IGNORAR', t: 'No importar' }]), auto(l)) + '</select></div>';
+      }).join('') + '</div>' +
+      (nums.length ? '<h3 style="margin:14px 0 6px">Sprints ' + U.ayuda('Fechas deducidas del vencimiento de las tarjetas. Ajústalas si hace falta.') + '</h3><table class="small"><tbody>' + nums.map(function (n) {
+        const s = porSprint[n];
+        return '<tr data-spr="' + n + '"><td>Sprint ' + n + ' <span class="muted">(' + s.tarjetas + ')</span></td><td><input type="date" data-ini value="' + s.ini + '"></td><td><input type="date" data-fin value="' + s.fin + '"></td></tr>';
+      }).join('') + '</tbody></table>' : '') +
+      (d.miembros.length ? '<h3 style="margin:14px 0 6px">Personas</h3><div class="form">' + d.miembros.map(function (x) {
+        const sug = miembrosP.filter(function (p) { return String(p.nombre || '').toLowerCase().indexOf(String(x.nombre).split(' ')[0].toLowerCase()) >= 0; })[0];
+        return '<div><label>' + esc(x.nombre) + '</label><select data-miembro="' + esc(x.id) + '">' + U.opciones(miembrosP.map(function (p) { return { v: p.email, t: p.nombre || p.email }; }), sug ? sug.email : '', true) + '</select></div>';
+      }).join('') + '</div>' : '') +
+      '<div class="form" style="margin-top:14px"><div><label>Puntos para tarjetas sin estimar ' + U.ayuda('Trello no tiene puntos. Déjalo vacío para estimarlas luego en el backlog, o pon un valor provisional.') + '</label>' +
+        '<select id="ptsDef"><option value="">Dejar sin estimar</option>' + U.opciones(A.S.cat.fibonacci.map(String), '__') + '</select><div class="hint">' + sinPts + ' tarjeta(s) sin puntos</div></div></div>' +
+      (sinSprint.length ? '<p class="small" style="color:var(--amarillo);margin-top:10px">' + sinSprint.length + ' tarjeta(s) sin "Sprint N" al inicio del nombre irán al backlog: ' + sinSprint.slice(0, 3).map(function (t) { return '"' + esc(t.titulo) + '"'; }).join(', ') + (sinSprint.length > 3 ? '…' : '') + '</p>' : '') +
+      '<details class="seccion" style="margin-top:10px"><summary>Ver cómo quedan las historias</summary><div class="cuerpo"><div class="table-wrap" style="max-height:220px;overflow:auto"><table class="small"><thead><tr><th>Código</th><th>Título</th><th>Épica</th><th>Sprint</th><th>Vence</th></tr></thead><tbody>' +
+        d.tarjetas.map(function (t) { return '<tr><td>' + esc(t.codigo || '') + '</td><td>' + esc(t.titulo) + '</td><td>' + esc(t.epica) + '</td><td>' + (t.sprintNumero || '—') + '</td><td>' + f(t.fechaFinPlan) + '</td></tr>'; }).join('') +
+      '</tbody></table></div></div></details>';
+  }
+
+  // ============================================================ SPRINTS
+  A.tabs['SCRUM.sprints'] = function (body, det) {
+    const pid = det.proyecto.id;
+    if (A.S.params.sprintId) return detalleSprint(body, det, A.S.params.sprintId);
+    return A.api('listSprints', { proyectoId: pid }).then(function (l) {
+      const g = l.permisos.gestionar;
+      body.innerHTML =
+        '<div class="page-head" style="margin-bottom:12px"><div><h3>Sprints</h3><div class="small muted">Duración: ' + esc(l.duracion) + ' días hábiles</div></div>' +
+          (g ? '<button class="' + (l.sprints.length ? '' : 'primary') + '" id="btnGen">' + (l.sprints.length ? 'Agregar sprints hasta la fecha fin' : 'Crear los sprints del proyecto') + '</button>' : '') + '</div>' +
+        (l.sprints.length ? '<div class="card" style="padding:4px 8px">' + l.sprints.map(function (s) {
+          const est = s.estado === 'Activo' ? '<span class="tag scrum">En curso</span>' : s.estado === 'Cerrado' ? '<span class="tag gris">Cerrado</span>' : '<span class="tag" style="background:#fef3c7;color:#92400e">Planificado</span>';
+          const pts = s.estado === 'Cerrado' ? s.puntosCompletados + ' de ' + s.puntosComprometidos + ' pts' : s.estado === 'Activo' ? s.hechos + ' de ' + s.puntos + ' pts' : s.puntos + ' pts · ' + s.historias + ' historia(s)';
+          return '<div class="blrow" style="grid-template-columns:110px minmax(0,1fr) 150px 120px" data-s="' + esc(s.id) + '"><b>' + esc(s.nombre) + '</b>' +
+            '<div style="min-width:0"><div class="small">' + f(s.fechaInicio) + ' → ' + f(s.fechaFin) + '</div><div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (s.objetivo ? '🎯 ' + esc(s.objetivo) : '') + '</div></div>' +
+            '<span class="small">' + pts + '</span><span>' + est + '</span></div>';
+        }).join('') + '</div>' : '<div class="card empty"><h3>Aún no hay sprints</h3><p>Se crean de una vez según la fecha de inicio, la fecha fin y la duración del sprint.</p></div>');
+      on('btnGen', function () {
+        A.api('generarSprints', { proyectoId: pid }).then(function (r) { U.toast(r.length + ' sprint(s) creados', 'ok'); recargar(pid, 'sprints'); }).catch(U.err);
+      });
+      body.querySelectorAll('[data-s]').forEach(function (r) { r.onclick = function () { recargar(pid, 'sprints', { sprintId: r.getAttribute('data-s') }); }; });
+    });
+  };
+
+  function detalleSprint(body, det, sid) {
+    const pid = det.proyecto.id;
+    return A.api('getSprint', { id: sid }).then(function (d) {
+      const s = d.sprint, g = d.permisos.gestionar, cap = d.capacidad;
+      const plan = (g || d.permisos.editarPlan) && s.estado !== 'Cerrado';
+      const pts = d.historias.reduce(function (a, h) { return a + (Number(h.puntos) || 0); }, 0);
+      body.innerHTML =
+        '<p style="margin:0 0 8px"><a href="#" id="volverSpr">← Todos los sprints</a></p>' +
+        '<div class="page-head" style="margin-bottom:12px"><div><h3>' + esc(s.nombre) + ' · ' + esc(s.estado === 'Activo' ? 'En curso' : s.estado) + '</h3>' +
+          '<div class="small muted">' + f(s.fechaInicio) + ' → ' + f(s.fechaFin) + ' · ' + cap.diasSprint + ' días hábiles' + (s.objetivo ? ' · 🎯 ' + esc(s.objetivo) : '') + '</div></div>' +
+          '<div class="btn-row">' + (g && s.estado !== 'Cerrado' ? '<button id="btnEditS">Editar</button>' : '') +
+            (g && s.estado === 'Planificado' && !d.hayActivo ? '<button class="primary" id="btnIni">Iniciar sprint</button>' : '') +
+            (g && s.estado === 'Activo' ? '<button class="primary" id="btnCerrarS">Cerrar sprint</button>' : '') +
+            (s.estado !== 'Planificado' ? '<button id="btnTab">Ver tablero</button>' : '') + '</div></div>' +
+        (cap.alerta && s.estado !== 'Cerrado' ? '<div class="diag amarillo" style="padding:12px 16px"><b>Capacidad:</b> ' + esc(cap.alerta) + '</div>' : '') +
+        (d.burndown ? '<div class="card" style="margin-bottom:16px"><div class="page-head" style="margin-bottom:6px"><h3>Burndown' + U.ayuda('Puntos que faltan cada día. La línea gris es el ritmo ideal. Si la naranja sube, entró trabajo nuevo al sprint.') + '</h3>' +
+          '<div class="legend small">' + A.graficos.leyenda('#9a9a9a', 'Ideal', true) + A.graficos.leyenda(COLOR.real, 'Pendiente') + '</div></div>' +
+          '<div style="position:relative;height:220px"><canvas id="cvBurn" role="img" aria-label="Burndown del sprint"></canvas></div></div>' : '') +
+        '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(340px,1fr));align-items:start">' +
+          '<div class="card"><div class="page-head" style="margin-bottom:8px"><h3>En el sprint</h3><span class="small muted">' + d.historias.length + ' historia(s) · ' + pts + ' pts</span></div>' +
+            (d.historias.length ? d.historias.map(function (h) {
+              return '<div style="display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid #f1f5f9">' +
+                '<div style="min-width:0"><div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(h.titulo) + '</div><div class="small muted">' + esc(h.estado) + (h.responsable ? ' · ' + esc(h.responsable) : '') + (h.vecesArrastrada ? ' · ↻' + h.vecesArrastrada : '') + '</div></div>' +
+                '<span class="pts">' + (h.puntos === '' ? '?' : h.puntos) + '</span>' +
+                (plan ? '<input type="date" data-fecha="' + esc(h.id) + '" value="' + esc(h.fechaFinPlan) + '" min="' + esc(s.fechaInicio) + '" max="' + esc(s.fechaFin) + '" title="Fecha comprometida" style="width:140px">' : '<span class="small">' + f(h.fechaFinPlan) + '</span>') +
+                (plan && h.estado !== 'Ejecutado' ? '<button class="link" data-quitar="' + esc(h.id) + '" aria-label="Quitar del sprint">✕</button>' : '<span></span>') + '</div>';
+            }).join('') : '<p class="muted">Agrega historias desde la lista de la derecha.</p>') + '</div>' +
+          (plan ? '<div class="card"><div class="page-head" style="margin-bottom:8px"><h3>Listas para agregar</h3><span class="small muted">en orden de prioridad</span></div>' +
+            (d.disponibles.length ? d.disponibles.map(function (h) {
+              return '<div style="display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid #f1f5f9">' +
+                '<div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(h.titulo) + '</div><span class="pts">' + h.puntos + '</span>' +
+                '<button data-agregar="' + esc(h.id) + '" data-pts="' + h.puntos + '">+ Agregar</button></div>';
+            }).join('') : '<p class="muted">No hay historias listas. En el backlog, apruébalas, estímalas y escribe su criterio de aceptación.</p>') + '</div>'
+            : '<div class="card"><h3 style="margin-bottom:8px">Cambios de alcance</h3>' + cambiosHtml(d.cambios) + '</div>') +
+        '</div>' +
+        (plan ? '<details class="seccion" style="margin-top:16px"' + (cap.alerta ? ' open' : '') + '><summary>Capacidad del equipo<span class="muted">' + cap.diasPersona + ' días-persona' +
+          (cap.sugerido != null ? ' · el equipo suele completar ~' + cap.sugerido + ' pts' : '') + '</span></summary><div class="cuerpo">' +
+          '<table class="small"><thead><tr><th>Persona</th><th>Días disponibles</th><th>Dedicación</th></tr></thead><tbody>' + cap.equipo.map(function (x) {
+            return '<tr><td>' + esc(x.nombre) + '</td><td><input type="number" min="0" max="' + cap.diasSprint + '" step="0.5" value="' + x.diasDisponibles + '" data-cap="' + esc(x.email) + '" style="width:90px"' + (g ? '' : ' disabled') + '></td><td>' + Math.round(x.dedicacion * 100) + '%</td></tr>';
+          }).join('') + '</tbody></table>' + (g ? '<button id="btnCap" style="margin-top:8px">Guardar capacidad</button>' : '') + '</div></details>' : '') +
+        (plan && d.cambios.length ? '<details class="seccion"><summary>Cambios de alcance<span class="muted">' + d.cambios.length + '</span></summary><div class="cuerpo">' + cambiosHtml(d.cambios) + '</div></details>' : '') +
+        (d.eventos.length ? '<details class="seccion"><summary>Eventos del sprint<span class="muted">' + d.eventos.map(function (e) { return A.S.cat.tiposEvento[e.tipo]; }).join(', ') + '</span></summary><div class="cuerpo">' +
+          d.eventos.map(function (e) { return '<p class="small"><b>' + esc(A.S.cat.tiposEvento[e.tipo]) + '</b> · ' + f(e.fecha) + (e.acta ? ': ' + esc(e.acta) : '') + '</p>'; }).join('') + '</div></details>' : '');
+
+      document.getElementById('volverSpr').onclick = function (e) { e.preventDefault(); recargar(pid, 'sprints'); };
+      on('btnTab', function () { recargar(pid, 'tablero', { sprintId: s.id }); });
+      const refrescar = function () { recargar(pid, 'sprints', { sprintId: s.id }); };
+      on('btnEditS', function () {
+        U.modal('Editar ' + s.nombre, '<div class="form"><div><label>Nombre</label><input type="text" name="nombre" maxlength="80" value="' + esc(s.nombre) + '"></div><div></div>' +
+          (s.estado === 'Planificado' ? '<div><label>Inicio</label><input type="date" name="fechaInicio" required value="' + esc(s.fechaInicio) + '"></div><div><label>Fin</label><input type="date" name="fechaFin" required data-despues="fechaInicio" value="' + esc(s.fechaFin) + '"></div>' : '') +
+          '<div class="full"><label>Objetivo del sprint</label><textarea name="objetivo" maxlength="500">' + esc(s.objetivo) + '</textarea></div></div>',
+          { onOk: function (root) { const v = U.leerForm(root); v.id = s.id; v.actualizado = s.actualizado || s.creado; return A.api('saveSprint', v).then(refrescar); } });
+      });
+      on('btnIni', function () {
+        U.modal('Iniciar ' + s.nombre, '<p>Se comprometen <b>' + pts + ' puntos</b> en ' + d.historias.length + ' historia(s).' + (cap.alerta ? ' <span style="color:var(--amarillo)">' + esc(cap.alerta) + '</span>' : '') + '</p>' +
+          '<label>Objetivo del sprint (Sprint Goal) *</label><textarea name="objetivo" required minlength="5" maxlength="500" placeholder="¿Qué valor entrega este sprint?">' + esc(s.objetivo) + '</textarea>',
+          { okText: 'Iniciar', onOk: function (root) { return A.api('iniciarSprint', { id: s.id, objetivo: U.leerForm(root).objetivo }).then(function () { U.toast('Sprint iniciado', 'ok'); recargar(pid, 'tablero', { sprintId: s.id }); }); } });
+      });
+      on('btnCerrarS', function () { modalCerrarSprint(pid, d); });
+      body.querySelectorAll('[data-fecha]').forEach(function (inp) {
+        inp.onchange = function () { A.api('asignarHistoriaSprint', { historiaId: inp.getAttribute('data-fecha'), sprintId: s.id, fechaFinPlan: inp.value }).then(function () { U.toast('Fecha comprometida actualizada', 'ok'); }).catch(function (e) { U.err(e); refrescar(); }); };
+      });
+      body.querySelectorAll('[data-agregar]').forEach(function (b) {
+        b.onclick = function () {
+          const hid = b.getAttribute('data-agregar');
+          if (s.estado !== 'Activo') { A.api('asignarHistoriaSprint', { historiaId: hid, sprintId: s.id }).then(refrescar).catch(U.err); return; }
+          U.modal('Agregar al sprint en curso', '<p>Agregar <b>' + b.getAttribute('data-pts') + ' puntos</b> a un sprint iniciado es un <b>cambio de alcance</b>: queda registrado con su impacto estimado en días.</p>' +
+            '<label>Justificación *</label><textarea name="justificacion" required minlength="10" maxlength="1000" placeholder="¿Por qué entra ahora?"></textarea>',
+            { okText: 'Agregar', onOk: function (root) {
+                return A.api('asignarHistoriaSprint', { historiaId: hid, sprintId: s.id, justificacion: U.leerForm(root).justificacion }).then(function (r) {
+                  U.toast('Cambio de alcance registrado' + (r.diasImpacto ? ': ~' + r.diasImpacto + ' día(s) más' : ''), 'ok'); refrescar();
+                });
+              } });
+        };
+      });
+      body.querySelectorAll('[data-quitar]').forEach(function (b) {
+        b.onclick = function () {
+          const hid = b.getAttribute('data-quitar');
+          if (s.estado !== 'Activo') { A.api('quitarHistoriaSprint', { historiaId: hid }).then(refrescar).catch(U.err); return; }
+          U.modal('Quitar del sprint en curso', '<p>La historia vuelve al backlog y queda registrado como cambio de alcance.</p><label>Justificación *</label><textarea name="justificacion" required minlength="10" maxlength="1000"></textarea>',
+            { okText: 'Quitar', onOk: function (root) { return A.api('quitarHistoriaSprint', { historiaId: hid, justificacion: U.leerForm(root).justificacion }).then(refrescar); } });
+        };
+      });
+      on('btnCap', function () {
+        const filas = Array.prototype.map.call(body.querySelectorAll('[data-cap]'), function (i) { return { email: i.getAttribute('data-cap'), diasDisponibles: i.value }; });
+        A.api('saveCapacidad', { sprintId: s.id, filas: filas }).then(function () { U.toast('Capacidad guardada', 'ok'); refrescar(); }).catch(U.err);
+      });
+      if (d.burndown) dibujarBurndown(d.burndown);
+    });
+  }
+
+  function cambiosHtml(l) {
+    if (!l.length) return '<p class="muted small">Sin cambios de alcance en este sprint.</p>';
+    return l.map(function (c) {
+      return '<div class="small" style="padding:6px 0;border-bottom:1px solid #f1f5f9"><b>' + (c.tipo === 'AGREGA' ? '+ ' : c.tipo === 'QUITA' ? '− ' : '± ') + esc(c.historia) + '</b> · ' +
+        (c.unidadesDelta > 0 ? '+' : '') + c.unidadesDelta + ' pts' + (c.diasImpacto ? ' · ~' + c.diasImpacto + ' día(s)' : '') + '<div class="muted">' + esc(c.justificacion) + ' — ' + esc(c.usuario) + ', ' + f(c.fecha) + '</div></div>';
+    }).join('');
+  }
+
+  function dibujarBurndown(serie) {
+    const cv = document.getElementById('cvBurn');
+    if (!cv || !window.Chart) return;
+    destruir('burn');
+    const labels = serie.map(function (x) { return x.fecha; });
+    charts.burn = new Chart(cv, {
+      type: 'line',
+      data: { labels: labels, datasets: [
+        { label: 'Ideal', data: serie.map(function (x) { return x.ideal; }), borderColor: '#9a9a9a', borderDash: [5, 4], borderWidth: 2, pointRadius: 0, tension: 0 },
+        { label: 'Pendiente', data: serie.map(function (x) { return x.pendiente; }), borderColor: COLOR.real, backgroundColor: COLOR.real, borderWidth: 2, pointRadius: 3, pointHoverRadius: 5, tension: 0 }
+      ] },
+      options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
+        scales: { x: eje(labels), y: { min: 0, grid: { color: '#eef2f7' }, border: { display: false }, ticks: { color: '#64748b', precision: 0 } } },
+        plugins: { legend: { display: false }, tooltip: Object.assign({ callbacks: { title: function (it) { return f(labels[it[0].dataIndex]); },
+          label: function (c) { return ' ' + c.dataset.label + ': ' + (c.parsed.y == null ? '—' : c.parsed.y + ' pts'); } } }, tooltip) } }
+    });
+  }
+
+  function modalCerrarSprint(pid, d) {
+    const pend = d.historias.filter(function (h) { return h.estado !== 'Ejecutado'; });
+    const hechos = d.historias.filter(function (h) { return h.estado === 'Ejecutado'; }).reduce(function (a, h) { return a + (Number(h.puntos) || 0); }, 0);
+    U.modal('Cerrar ' + d.sprint.nombre,
+      '<div class="kpis" style="margin-bottom:12px">' + kpi('Completado', hechos + ' pts', 'de ' + (d.sprint.puntosComprometidos || 0) + ' comprometidos') + kpi('Sin terminar', String(pend.length), 'historia(s)') + '</div>' +
+      (pend.length ? '<p class="small">Las historias sin terminar pasan solas al siguiente sprint. Indica por qué no se terminaron (alimenta el análisis de desfases):</p>' +
+        pend.map(function (h) {
+          return '<div style="padding:8px 0;border-top:1px solid #f1f5f9"><div><b>' + esc(h.titulo) + '</b> <span class="muted small">· ' + esc(h.estado) + ' · ' + h.puntos + ' pts</span></div>' +
+            '<div class="form" style="margin-top:6px"><div><select name="m_' + esc(h.id) + '" required>' + U.opciones(d.motivos.map(function (m) { return { v: m.id, t: m.motivo }; }), '', true) + '</select></div>' +
+            '<div><input type="text" name="c_' + esc(h.id) + '" maxlength="300" placeholder="Comentario (opcional)"></div></div></div>';
+        }).join('') : '<p>¡Todo el compromiso se completó!</p>') +
+      '<p class="hint">Después registra la review y la retrospectiva en la pestaña Eventos.</p>',
+      { okText: 'Cerrar sprint', onOk: function (root) {
+          const v = U.leerForm(root), motivos = {}, comentarios = {};
+          pend.forEach(function (h) { motivos[h.id] = v['m_' + h.id]; comentarios[h.id] = v['c_' + h.id]; });
+          return A.api('cerrarSprint', { id: d.sprint.id, motivos: motivos, comentarios: comentarios }).then(function (r) {
+            U.toast(d.sprint.nombre + ' cerrado: ' + r.completados + ' pts' + (r.arrastradas ? ' · ' + r.arrastradas + ' historia(s) pasan a ' + r.siguiente : ''), 'ok');
+            recargar(pid, 'eventos');
+          });
+        } });
+  }
+
+  // ============================================================ DAILY
+  A.tabs['SCRUM.daily'] = function (body, det) {
+    const pid = det.proyecto.id;
+    return A.api('getDaily', { proyectoId: pid, sprintId: A.S.params.sprintId || '' }).then(function (d) {
+      if (!d.sprint) {
+        body.innerHTML = '<div class="card empty"><h3>El daily empieza con el primer sprint</h3><p>Inicia un sprint en la pestaña Sprints.</p></div>';
+        return;
+      }
+      const s = d.sprint, enCurso = s.estado === 'Activo';
+      const diaN = function (x) { const dt = new Date(x + 'T12:00:00'); return ['Do', 'Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá'][dt.getDay()] + ' ' + x.substring(8); };
+      const mio = d.mio;
+      const puede = d.permisos.registrar && enCurso && d.esHabil && d.hoy >= s.fechaInicio && d.hoy <= s.fechaFin;
+      const reunionHoy = d.reuniones.filter(function (r) { return r.fecha === d.hoy; })[0];
+      body.innerHTML =
+        '<div class="page-head" style="margin-bottom:12px"><div><h3>Daily · ' + esc(s.nombre) + '</h3><div class="small muted">' +
+          (d.cumplimiento != null ? 'El equipo registra su daily el ' + Math.round(d.cumplimiento * 100) + '% de los días' : 'Sin registros todavía') + '</div></div>' +
+          '<div class="btn-row">' + (d.permisos.gestionar && enCurso && d.esHabil ? (reunionHoy && reunionHoy.realizado ? '<span class="tag trad" style="align-self:center">✓ Reunión de hoy realizada</span>' : '<button id="btnReunion">✓ Marcar reunión de hoy</button>') : '') +
+          '<select id="selSprD" style="width:auto" aria-label="Sprint">' + U.opciones(d.sprints.map(function (x) { return { v: x.id, t: x.nombre }; }), s.id) + '</select></div></div>' +
+        (puede ? '<div class="card" style="margin-bottom:16px">' + (mio && !A.S.params.editarDaily ?
+          '<div class="page-head" style="margin-bottom:6px"><h3>✓ Tu daily de hoy</h3><button class="link" id="btnEditD">Editar</button></div>' +
+            '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px"><div><div class="small muted">Hice</div>' + esc(mio.hice || '—') + '</div><div><div class="small muted">Haré</div>' + esc(mio.hare || '—') + '</div>' +
+            (mio.tieneImpedimento ? '<div><div class="small muted">Impedimento</div><span style="color:var(--rojo)">' + esc(mio.impedimento) + '</span></div>' : '') + '</div>'
+          : '<h3 style="margin-bottom:10px">Tu daily</h3><div class="form" id="frmDaily">' +
+            '<div><label>¿Qué hiciste? *</label><textarea name="hice" rows="2" maxlength="1000">' + esc(mio && mio.hice) + '</textarea></div>' +
+            '<div><label>¿Qué harás?</label><textarea name="hare" rows="2" maxlength="1000">' + esc(mio && mio.hare) + '</textarea></div>' +
+            '<div class="full"><label class="check"><input type="checkbox" name="tieneImpedimento"' + (mio && mio.tieneImpedimento ? ' checked' : '') + '> Tengo un impedimento</label></div>' +
+            '<div class="full" id="boxImp" style="display:' + (mio && mio.tieneImpedimento ? 'grid' : 'none') + ';grid-template-columns:2fr 1fr;gap:10px">' +
+              '<input type="text" name="impedimento" maxlength="500" placeholder="¿Qué te bloquea?" value="' + esc(mio && mio.impedimento) + '">' +
+              '<select name="motivoId">' + U.opciones(d.motivos.map(function (m) { return { v: m.id, t: m.motivo }; }), mio && mio.motivoId, true) + '</select></div>' +
+            (d.diasTardio && !mio ? '<div><label>Día</label><select name="fecha">' + U.opciones(d.dias.filter(function (x) { return x <= d.hoy; }).slice(-(d.diasTardio + 1)).reverse().map(function (x) { return { v: x, t: x === d.hoy ? 'Hoy' : f(x) + ' (tardío)' }; }), d.hoy) + '</select></div>' : '<div></div>') +
+            '<div style="align-self:end;text-align:right"><button class="primary" id="btnDaily">Guardar daily</button></div></div>') + '</div>' : '') +
+        '<div class="card"><div class="page-head" style="margin-bottom:8px"><h3>Seguimiento del sprint' + U.ayuda('Verde: registró a tiempo · ámbar: tarde · círculo rojo: no registró · gris: ausente · ⚑: reportó impedimento.') + '</h3>' +
+          '<div class="legend small"><span style="margin-left:12px"><i class="dot ok"></i> a tiempo</span><span style="margin-left:12px"><i class="dot tarde"></i> tarde</span><span style="margin-left:12px"><i class="dot falta"></i> faltó</span><span style="margin-left:12px"><i class="dot ausente"></i> ausente</span></div></div>' +
+          '<div class="table-wrap"><table class="dgrid small"><thead><tr><th>Persona</th>' + d.dias.map(function (x) { return '<th' + (x === d.hoy ? ' style="color:var(--primary)"' : '') + '>' + diaN(x) + '</th>'; }).join('') + '<th>Al día</th></tr></thead><tbody>' +
+            '<tr><td class="muted">Reunión</td>' + d.reuniones.map(function (r) { return '<td>' + (r.realizado === true ? '✓' : r.realizado === false ? '✗' : (r.fecha < d.hoy ? '<span class="muted">·</span>' : '')) + '</td>'; }).join('') + '<td></td></tr>' +
+            d.filas.map(function (p) {
+              return '<tr><td>' + esc(p.nombre) + '</td>' + p.celdas.map(function (c) {
+                return '<td title="' + esc(c.estado) + '">' + (c.estado === 'futuro' ? '' : '<i class="dot ' + c.estado + '"></i>') + (c.impedimento ? '<span style="color:var(--rojo)">⚑</span>' : '') + '</td>';
+              }).join('') + '<td>' + (p.cumplimiento == null ? '—' : Math.round(p.cumplimiento * 100) + '%') + '</td></tr>';
+            }).join('') + '</tbody></table></div></div>' +
+        (d.impedimentos.length ? '<div class="card" style="margin-top:16px"><h3 style="margin-bottom:8px">Impedimentos abiertos</h3>' + d.impedimentos.map(function (x) {
+          return '<div class="pend"><div><b>' + esc(x.impedimento) + '</b><div class="small muted">' + esc(x.usuario) + ' · ' + f(x.fecha) + (x.dias ? ' · hace ' + x.dias + ' día(s)' : '') + (x.motivo ? ' · ' + esc(x.motivo) : '') + '</div></div><div></div>' +
+            '<button data-resolver="' + esc(x.id) + '">Resuelto</button>' + (d.permisos.gestionar ? '<button data-inc="' + esc(x.id) + '" title="Crear una incidencia con responsable y fecha">→ Incidencia</button>' : '<span></span>') + '</div>';
+        }).join('') + '</div>' : '') +
+        (d.historial.length ? '<details class="seccion" style="margin-top:16px"><summary>Lo que dijo el equipo<span class="muted">' + d.historial.length + ' registro(s) del día</span></summary><div class="cuerpo">' +
+          d.historial.map(function (r) {
+            return '<div style="padding:8px 0;border-bottom:1px solid #f1f5f9"><b>' + esc(r.usuario) + '</b>' + (r.tardio ? ' <span class="small muted">(tardío)</span>' : '') +
+              '<div class="small"><span class="muted">Hice:</span> ' + esc(r.hice) + ' · <span class="muted">Haré:</span> ' + esc(r.hare) + (r.tieneImpedimento ? ' · <span style="color:var(--rojo)">⚑ ' + esc(r.impedimento) + '</span>' : '') + '</div></div>';
+          }).join('') + '</div></details>' : '');
+
+      document.getElementById('selSprD').onchange = function () { recargar(pid, 'daily', { sprintId: this.value }); };
+      on('btnEditD', function () { recargar(pid, 'daily', { editarDaily: true }); });
+      on('btnReunion', function () { A.api('marcarReunionDaily', { proyectoId: pid }).then(function () { U.toast('Reunión registrada', 'ok'); recargar(pid, 'daily'); }).catch(U.err); });
+      const frm = document.getElementById('frmDaily');
+      if (frm) {
+        const chk = frm.querySelector('[name=tieneImpedimento]');
+        chk.onchange = function () { document.getElementById('boxImp').style.display = chk.checked ? 'grid' : 'none'; };
+        on('btnDaily', function () {
+          const v = U.leerForm(frm);
+          v.proyectoId = pid;
+          A.api('registrarDaily', v).then(function () { U.toast('Daily registrado', 'ok'); recargar(pid, 'daily'); }).catch(U.err);
+        });
+      }
+      body.querySelectorAll('[data-resolver]').forEach(function (b) { b.onclick = function () { A.api('resolverImpedimento', { id: b.getAttribute('data-resolver') }).then(function () { recargar(pid, 'daily'); }).catch(U.err); }; });
+      body.querySelectorAll('[data-inc]').forEach(function (b) { b.onclick = function () { A.api('impedimentoAIncidencia', { id: b.getAttribute('data-inc') }).then(function () { U.toast('Incidencia creada', 'ok'); recargar(pid, 'daily'); }).catch(U.err); }; });
+    });
+  };
+
+  // ============================================================ EVENTOS Y ACUERDOS
+  A.tabs['SCRUM.eventos'] = function (body, det) {
+    const pid = det.proyecto.id;
+    return A.api('listEventos', { proyectoId: pid }).then(function (l) {
+      const T = A.S.cat.tiposEvento;
+      body.innerHTML =
+        '<div class="page-head" style="margin-bottom:12px"><div><h3>Eventos y acuerdos</h3><div class="small muted">Actas de planning, review, retrospectiva y refinamiento</div></div>' +
+          (l.permisos.gestionar ? '<div class="btn-row">' + ['RETRO', 'REVIEW', 'PLANNING', 'REFINAMIENTO'].map(function (k, i) {
+            return '<button data-nuevo="' + k + '"' + (i === 0 ? ' class="primary"' : '') + '>+ ' + esc(T[k]) + '</button>';
+          }).join('') + '</div>' : '') + '</div>' +
+        '<div class="card" style="margin-bottom:16px"><h3 style="margin-bottom:8px">Acuerdos pendientes <span class="muted small">' + l.pendientes.length + '</span></h3>' +
+          (l.pendientes.length ? l.pendientes.map(acuerdoHtml).join('') : '<p class="muted small">No hay acuerdos pendientes.</p>') + '</div>' +
+        (l.eventos.length ? l.eventos.map(function (e) {
+          return '<div class="card" style="margin-bottom:12px"><div class="page-head" style="margin-bottom:6px"><div><span class="tag scrum">' + esc(e.tipoNombre) + '</span> <b>' + f(e.fecha) + '</b>' +
+            '<span class="small muted"> · ' + (e.sprints.length ? esc(e.sprints.join(', ')) : 'sin sprint') + (e.asistentes ? ' · ' + e.asistentes.split(',').length + ' asistente(s)' : '') + (e.duracionMin ? ' · ' + e.duracionMin + ' min' : '') + '</span></div>' +
+            '<div class="btn-row">' + (e.tipo === 'RETRO' ? '<button class="link small" data-claude-retro="' + esc(e.id) + '">✦ Analizar con Claude</button>' : '') +
+            (l.permisos.gestionar ? '<button class="link small" data-edit="' + esc(e.id) + '">Editar</button>' : '') + '</div></div>' +
+            (e.bien || e.mejorar ? '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px">' +
+              (e.bien ? '<div><div class="small" style="color:var(--verde);font-weight:600">Salió bien</div><div class="small" style="white-space:pre-line">' + esc(e.bien) + '</div></div>' : '') +
+              (e.mejorar ? '<div><div class="small" style="color:var(--amarillo);font-weight:600">A mejorar</div><div class="small" style="white-space:pre-line">' + esc(e.mejorar) + '</div></div>' : '') + '</div>' : '') +
+            (e.acta ? '<div class="small" style="white-space:pre-line;margin-top:8px">' + esc(e.acta) + '</div>' : '') +
+            (e.acuerdos.length ? '<div style="margin-top:10px"><div class="small muted">Acuerdos</div>' + e.acuerdos.map(acuerdoHtml).join('') + '</div>' : '') + '</div>';
+        }).join('') : '<div class="card empty"><h3>Sin eventos registrados</h3><p>Al cerrar cada sprint registra su review y su retrospectiva. Una retro puede abarcar varios sprints.</p></div>');
+      body.querySelectorAll('[data-nuevo]').forEach(function (b) { b.onclick = function () { modalEvento(pid, l, null, b.getAttribute('data-nuevo')); }; });
+      body.querySelectorAll('[data-edit]').forEach(function (b) { b.onclick = function () { modalEvento(pid, l, l.eventos.filter(function (e) { return e.id === b.getAttribute('data-edit'); })[0]); }; });
+      body.querySelectorAll('[data-claude-retro]').forEach(function (b) { b.onclick = function () { A.llevarAClaude(pid, 'retro', b.getAttribute('data-claude-retro')); }; });
+      body.querySelectorAll('[data-acu]').forEach(function (b) {
+        b.onclick = function () { A.api('saveAcuerdo', { id: b.getAttribute('data-acu'), estado: b.getAttribute('data-est') }).then(function () { recargar(pid, 'eventos'); }).catch(U.err); };
+      });
+    });
+  };
+
+  function acuerdoHtml(a) {
+    return '<div style="display:flex;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid #f1f5f9">' +
+      '<span style="flex:1;' + (a.estado !== 'Pendiente' ? 'text-decoration:line-through;color:var(--muted)' : '') + '">' + esc(a.descripcion) +
+        '<span class="small muted"> · ' + esc(a.responsable) + (a.fechaLimite ? ' · ' + (a.vencido ? '<span style="color:var(--rojo)">venció ' + f(a.fechaLimite) + '</span>' : 'hasta ' + f(a.fechaLimite)) : '') + '</span></span>' +
+      (a.estado === 'Pendiente' && a.editable ? '<button class="small" data-acu="' + esc(a.id) + '" data-est="Cumplido">✓ Cumplido</button><button class="link small" data-acu="' + esc(a.id) + '" data-est="Descartado" title="Descartar">✕</button>'
+        : '<span class="small muted">' + esc(a.estado) + '</span>') + '</div>';
+  }
+
+  function modalEvento(pid, l, e, tipoNuevo) {
+    const tipo = e ? e.tipo : tipoNuevo;
+    const T = A.S.cat.tiposEvento;
+    const multi = tipo === 'RETRO';
+    const selS = e ? String(e.sprintIds).split(',') : (l.sprints[0] ? [l.sprints[0].id] : []);
+    const asis = e ? String(e.asistentes).split(',') : l.miembros.map(function (m) { return m.email; });
+    const filaAcuerdo = function () {
+      return '<div class="acu" style="display:grid;grid-template-columns:2fr 1fr 140px;gap:6px;margin-bottom:6px"><input type="text" data-a="descripcion" maxlength="500" placeholder="Acuerdo concreto">' +
+        '<select data-a="responsableEmail">' + U.opciones(l.miembros.map(function (m) { return { v: m.email, t: m.nombre || m.email }; }), '', true) + '</select><input type="date" data-a="fechaLimite"></div>';
+    };
+    const m = U.modal((e ? 'Editar ' : 'Registrar ') + T[tipo].toLowerCase(),
+      (multi && l.pendientes.length && !e ? '<div class="card" style="padding:10px 12px;margin-bottom:12px;background:#fffbeb"><b class="small">Revisen primero los acuerdos pendientes:</b>' +
+        l.pendientes.map(function (a) { return '<div class="small">• ' + esc(a.descripcion) + ' <span class="muted">(' + esc(a.responsable) + ')</span></div>'; }).join('') + '</div>' : '') +
+      '<div class="form"><div><label>Fecha *</label><input type="date" name="fecha" required max="' + esc(hoyStr()) + '" value="' + esc(e ? e.fecha : hoyStr()) + '"></div>' +
+        '<div><label>Duración (min)</label><input type="number" name="duracionMin" min="0" max="600" value="' + esc(e && e.duracionMin) + '"></div>' +
+        '<div class="full"><label>' + (multi ? 'Sprints que abarca' + U.ayuda('Una retrospectiva puede revisar varios sprints a la vez.') : 'Sprint') + '</label><div class="chips">' +
+          l.sprints.map(function (s) { return '<label class="check" style="margin-right:10px"><input type="' + (multi ? 'checkbox' : 'radio') + '" name="spr" value="' + esc(s.id) + '"' + (selS.indexOf(s.id) >= 0 ? ' checked' : '') + '> ' + esc(s.nombre) + '</label>'; }).join('') + '</div></div>' +
+        '<div class="full"><label>Asistentes</label><div>' + l.miembros.map(function (x) { return '<label class="check" style="margin-right:10px"><input type="checkbox" name="asis" value="' + esc(x.email) + '"' + (asis.indexOf(x.email) >= 0 ? ' checked' : '') + '> ' + esc(x.nombre || x.email) + '</label>'; }).join('') + '</div></div>' +
+        (multi ? '<div><label>¿Qué salió bien?</label><textarea name="bien" rows="4" maxlength="3000">' + esc(e && e.bien) + '</textarea></div>' +
+          '<div><label>¿Qué mejorar?</label><textarea name="mejorar" rows="4" maxlength="3000">' + esc(e && e.mejorar) + '</textarea></div>' : '') +
+        '<div class="full"><label>' + (tipo === 'REVIEW' ? 'Acta: qué se mostró y qué dijo el Product Owner' : tipo === 'PLANNING' ? 'Acta: compromisos y supuestos' : multi ? 'Notas' : 'Acta') + '</label><textarea name="acta" rows="3" maxlength="5000">' + esc(e && e.acta) + '</textarea></div>' +
+      '</div>' +
+      '<h3 style="margin:14px 0 6px">' + (e ? 'Agregar acuerdos' : 'Acuerdos') + U.ayuda('Cada acuerdo con un responsable y fecha. Aparece en "Lo que te toca hoy" de esa persona.') + '</h3><div id="acus">' + filaAcuerdo() + '</div>' +
+      '<button class="link" id="masAcu">+ Otro acuerdo</button>',
+      { onOk: function (root) {
+          const v = U.leerForm(root);
+          const sprintIds = Array.prototype.filter.call(root.querySelectorAll('[name=spr]'), function (x) { return x.checked; }).map(function (x) { return x.value; });
+          const asistentes = Array.prototype.filter.call(root.querySelectorAll('[name=asis]'), function (x) { return x.checked; }).map(function (x) { return x.value; });
+          const acuerdos = Array.prototype.map.call(root.querySelectorAll('.acu'), function (row) {
+            const a = {}; row.querySelectorAll('[data-a]').forEach(function (i) { a[i.getAttribute('data-a')] = i.value.trim(); }); return a;
+          }).filter(function (a) { return a.descripcion; });
+          return A.api('saveEvento', { proyectoId: pid, id: e ? e.id : '', actualizado: e ? (e.actualizado || e.creado) : '', tipo: tipo, fecha: v.fecha, duracionMin: v.duracionMin,
+            sprintIds: sprintIds.join(','), asistentes: asistentes.join(','), bien: v.bien || '', mejorar: v.mejorar || '', acta: v.acta, acuerdos: acuerdos }).then(function () {
+            U.toast(T[tipo] + ' registrada', 'ok'); recargar(pid, 'eventos');
+          });
+        } });
+    m.querySelector('#masAcu').onclick = function () { m.querySelector('#acus').insertAdjacentHTML('beforeend', filaAcuerdo()); };
+  }
+})();
+</script>
