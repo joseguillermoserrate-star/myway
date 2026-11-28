@@ -79,6 +79,7 @@ const AJUSTES_DEF = [
   { clave: 'daily.horaRecordatorio', grupo: 'Daily', tipo: 'hora', defecto: 11, nombre: 'Recordatorio a quien no registró (hora)' },
   { clave: 'daily.horaAvisoSM', grupo: 'Daily', tipo: 'hora', defecto: 15, nombre: 'Aviso al Scrum Master con quiénes faltan (hora)' },
   { clave: 'daily.diasTardio', grupo: 'Daily', tipo: 'number', defecto: 1, nombre: 'Días hábiles permitidos para registro tardío', min: 0 },
+  { clave: 'daily.diasNoHabiles', grupo: 'Daily', tipo: 'bool', defecto: false, nombre: 'Permitir registrar el daily en fines de semana y feriados (opcional: no cuenta para el cumplimiento)' },
   { clave: 'historia.puntosMax', grupo: 'Historias de usuario', tipo: 'number', defecto: 13, nombre: 'Sugerir dividir historias mayores a (puntos)', min: 1 },
   { clave: 'seguridad.dominios', grupo: 'Seguridad', tipo: 'texto', defecto: '', nombre: 'Dominios de correo permitidos para usuarios (separados por coma; vacío = cualquiera)' },
   { clave: 'notif.resumenDiario', grupo: 'Notificaciones', tipo: 'bool', defecto: true, nombre: 'Enviar un solo correo resumen diario (en vez de avisos sueltos)' },

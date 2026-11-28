@@ -768,7 +768,7 @@ function apiGetDaily_(q) {
   const tardio = Number(ajuste_('daily.diasTardio')) || 0;
   const base = {
     sprints: sprints.map(function (x) { return { id: x.id, nombre: nombreSprint_(x), estado: x.estado }; }),
-    hoy: hoy, esHabil: Calc.esHabil(hoy, cal), diasTardio: tardio,
+    hoy: hoy, esHabil: Calc.esHabil(hoy, cal), diasTardio: tardio, permiteNoHabil: !!ajuste_('daily.diasNoHabiles'),
     motivos: Db.all('Motivos').filter(function (m) { return m.activo; }).map(function (m) { return { id: m.id, motivo: m.motivo }; }),
     permisos: { registrar: Auth.can(p.id, 'DAILY') && !Auth.cerrado(p.id) && miembrosDaily_(p).indexOf(Auth.email()) >= 0, gestionar: Auth.can(p.id, 'SPRINT_GESTIONAR') }
   };
@@ -815,7 +815,11 @@ function apiRegistrarDaily_(q) {
   const hoy = hoy_();
   const fecha = q.fecha ? Validar.fecha(q.fecha, 'Fecha', true) : hoy;
   if (fecha > hoy) throw new Error('No se puede registrar el daily de un día futuro.');
-  if (!Calc.esHabil(fecha, cal)) throw new Error('Ese día no es hábil para el proyecto.');
+  // Días no hábiles (fin de semana, feriado): solo si Ajustes lo permite. Aun así no son obligatorios:
+  // no cuentan para el cumplimiento ni generan recordatorios.
+  if (!Calc.esHabil(fecha, cal) && !ajuste_('daily.diasNoHabiles')) {
+    throw new Error('Ese día no es hábil para el proyecto. El administrador puede permitir el daily en fines de semana y feriados en Ajustes → Parámetros → Daily.');
+  }
   const tardio = Number(ajuste_('daily.diasTardio')) || 0;
   if (fecha < hoy && diasEntre_(fecha, hoy, cal) > tardio) {
     throw new Error(tardio ? 'Solo se puede completar el daily de hasta ' + tardio + ' día(s) hábil(es) atrás.' : 'El daily solo se registra el mismo día.');
