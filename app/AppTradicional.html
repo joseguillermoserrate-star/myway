@@ -459,9 +459,13 @@
     if (chartCurva) { chartCurva.destroy(); chartCurva = null; }
     const labels = d.curva.map(function (p) { return p.fecha; });
     const idxHoy = labels.indexOf(d.hoy) >= 0 ? labels.indexOf(d.hoy) : labels.filter(function (x) { return x <= d.hoy; }).length - 1;
+    // Último punto con dato real: se marca para que la serie se vea aunque tenga un solo valor
+    let idxUltReal = -1;
+    d.curva.forEach(function (p, k) { if (p.real != null) idxUltReal = k; });
+    function radioUltimo(ctx) { return ctx.dataIndex === idxUltReal ? 5 : 0; }
     const sets = [
       { label: 'Planificado', data: d.curva.map(function (p) { return p.plan; }), borderColor: COLOR.plan, backgroundColor: COLOR.plan, borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, tension: 0 },
-      { label: 'Real', data: d.curva.map(function (p) { return p.real; }), borderColor: COLOR.real, backgroundColor: COLOR.real, borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, tension: 0, spanGaps: false }
+      { label: 'Real', data: d.curva.map(function (p) { return p.real; }), borderColor: COLOR.real, backgroundColor: COLOR.real, borderWidth: 2.5, pointRadius: radioUltimo, pointHoverRadius: 6, tension: 0, spanGaps: false }
     ];
     if (d.curva[0].original != null) {
       sets.push({ label: 'Plan original', data: d.curva.map(function (p) { return p.original; }), borderColor: COLOR.original, borderDash: [5, 4], borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: 0 });
