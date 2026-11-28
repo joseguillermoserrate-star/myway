@@ -114,9 +114,22 @@ function cliente(base) {
   assert.deepEqual(tareasPendientes(ctx, new Date('2026-12-02T20:30:00Z')), []); ok('no repite tareas el mismo día');
   assert(fs.existsSync(path.join(DIR, 'respaldos', 'myway-2026-12-02.db'))); ok('respaldo diario creado');
 
+  // restablecer contraseña del admin (una vez por valor de ADMIN_RESET)
+  s.close(); ctx.almacen.cerrar();
+  const { iniciar: ini2 } = require('../server');
+  let cx = ini2({ datos: DIR, admin: ADMIN, claveInicial: CLAVE, url: 'https://myway.test', adminReset: 'uno' });
+  const cr = cx.almacen.db.prepare('SELECT debe_cambiar FROM credenciales WHERE email = ?').get(ADMIN);
+  assert.equal(cr.debe_cambiar, 1); cx.almacen.cerrar();
+  cx = ini2({ datos: DIR, admin: ADMIN, claveInicial: CLAVE, url: 'https://myway.test', adminReset: 'uno' });
+  cx.almacen.db.prepare('UPDATE credenciales SET debe_cambiar = 0 WHERE email = ?').run(ADMIN); cx.almacen.cerrar();
+  cx = ini2({ datos: DIR, admin: ADMIN, claveInicial: CLAVE, url: 'https://myway.test', adminReset: 'uno' });
+  assert.equal(cx.almacen.db.prepare('SELECT debe_cambiar FROM credenciales WHERE email = ?').get(ADMIN).debe_cambiar, 0); cx.almacen.cerrar();
+  ok('ADMIN_RESET restablece una sola vez');
+  ({ ctx, s, base } = await arrancar());
+
   // salir
-  await c2('/salir');
-  assert.equal((await c2.api('bootstrap')).ok, false); ok('salir cierra la sesión');
+  const c3 = cliente(base); await c3.form('/ingresar', { email: ADMIN, clave: CLAVE }); await c3('/salir');
+  assert.equal((await c3.api('bootstrap')).ok, false); ok('salir cierra la sesión');
 
   s.close(); ctx.almacen.cerrar();
   console.log(`\nServidor: ${n} pruebas OK`);

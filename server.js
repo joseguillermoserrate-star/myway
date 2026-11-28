@@ -26,6 +26,7 @@ const CFG = {
   url: String(process.env.PUBLIC_URL || '').replace(/\/+$/, ''),
   admin: String(process.env.ADMIN_EMAIL || '').trim().toLowerCase(),
   claveInicial: process.env.ADMIN_PASSWORD_INICIAL || '',
+  adminReset: process.env.ADMIN_RESET || '',
   diasSesion: Number(process.env.SESSION_DAYS) || 7,
   googleId: process.env.GOOGLE_CLIENT_ID || '',
   googleSecreto: process.env.GOOGLE_CLIENT_SECRET || '',
@@ -37,6 +38,7 @@ const CFG = {
   diasRespaldo: Number(process.env.BACKUP_DAYS) || 14
 };
 const DIR_APP = path.join(__dirname, 'app');
+const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex');
 const seguro = CFG.url.startsWith('https://');
 
 // ------------------------------------------------------------ correo (opcional)
@@ -70,6 +72,15 @@ function iniciar(opciones) {
   if (op.admin && op.claveInicial && !db.prepare('SELECT 1 FROM credenciales WHERE email = ?').get(op.admin)) {
     guardarClave(db, op.admin, op.claveInicial, true);
   }
+  // Restablecer la contraseña del administrador: poner ADMIN_RESET con cualquier texto nuevo.
+  // Se aplica una sola vez por cada valor distinto (vuelve a la contraseña inicial y pide cambiarla).
+  const reset = String(op.adminReset || '').trim();
+  if (op.admin && op.claveInicial && reset && almacen.getProp('ADMIN_RESET_APLICADO') !== sha(reset)) {
+    guardarClave(db, op.admin, op.claveInicial, true);
+    db.prepare('DELETE FROM sesiones WHERE email = ?').run(op.admin);
+    almacen.setProp('ADMIN_RESET_APLICADO', sha(reset));
+    console.log('Contraseña del administrador restablecida a la inicial.');
+  }
   return { almacen, entorno, op };
 }
 
@@ -93,7 +104,6 @@ function validarClaveNueva(clave, clave2) {
   if (/^(.)\1+$/.test(clave) || /^(0123456789|1234567890|contraseña|password)/i.test(clave)) return 'Elige una contraseña menos predecible.';
   return null;
 }
-const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex');
 
 function crearApp(ctx) {
   const { almacen, entorno, op } = ctx;
