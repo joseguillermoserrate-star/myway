@@ -750,8 +750,13 @@ function miembrosDaily_(p) {
     .map(function (m) { return String(m.email).toLowerCase(); });
 }
 
+/** Sprint iniciado que cubre la fecha. Si se inició antes de su fecha planificada, cuenta desde el inicio real. */
 function sprintEnFecha_(pid, fecha) {
-  return sprintsProyecto_(pid).filter(function (s) { return s.estado !== 'Planificado' && fecha >= s.fechaInicio && fecha <= s.fechaFin; })[0] || null;
+  const cubre = sprintsProyecto_(pid).filter(function (s) {
+    const ini = s.fechaInicioReal && s.fechaInicioReal < s.fechaInicio ? s.fechaInicioReal : s.fechaInicio;
+    return s.estado !== 'Planificado' && fecha >= ini && fecha <= s.fechaFin;
+  });
+  return cubre.filter(function (s) { return s.estado === 'Activo'; })[0] || cubre[0] || null;
 }
 
 function apiGetDaily_(q) {
