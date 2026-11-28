@@ -636,11 +636,15 @@
             '<input type="number" name="escalamientoDias" min="0" max="365" placeholder="' + S.boot.defectos.escalamientoDias + '" value="' + esc(pr.escalamientoDias) + '"></div>' +
           '<div><label>o de más del (% de la duración)</label><input type="number" name="escalamientoPct" min="0" max="99" placeholder="' + Math.round(S.boot.defectos.escalamientoPct * 100) + '" value="' + (pr.escalamientoPct === '' || pr.escalamientoPct == null ? '' : Math.round(pr.escalamientoPct * 100)) + '"></div>' +
         '</div></div></details>' +
-        '<details class="seccion" style="margin-top:12px"' + (pr.chatWebhook ? ' open' : '') + '><summary>Google Chat<span class="muted">Avisos del proyecto en un espacio de Chat</span></summary><div class="cuerpo"><div class="form">' +
-          '<div class="full"><label>Webhook del espacio' + ayuda('En Google Chat abre el espacio del proyecto → nombre del espacio → Apps e integraciones → Webhooks → Agregar webhook. Copia la URL aquí.') + '</label>' +
+        '<details class="seccion" style="margin-top:12px"' + (pr.chatWebhook || pr.telegramChatId ? ' open' : '') + '><summary>Avisos en chat<span class="muted">Telegram o Google Chat</span></summary><div class="cuerpo"><div class="form">' +
+          '<div class="full"><label>Grupo de Telegram' + ayuda('1) Agrega el bot de MyWay a tu grupo de Telegram. 2) Escribe cualquier mensaje en el grupo. 3) Pulsa "Detectar grupo" y elígelo. También puedes escribir el ID del chat (los grupos empiezan con -100…).') + '</label>' +
+            '<div style="display:flex;gap:8px;align-items:center"><input type="text" name="telegramChatId" maxlength="40" placeholder="-1001234567890" value="' + esc(pr.telegramChatId) + '" style="flex:1">' +
+            (editar ? '<button type="button" id="btnDetectarTg">Detectar grupo</button>' : '') + '</div>' +
+            '<div id="tgGrupos" class="hint">' + (S.cat.telegram ? (editar ? '' : 'Guarda el proyecto y luego vuelve aquí para detectar el grupo.') : 'Para usar Telegram, el administrador debe agregar la variable TELEGRAM_BOT_TOKEN en Coolify.') + '</div></div>' +
+          '<div class="full"><label>Webhook de Google Chat (opcional)' + ayuda('Solo con cuentas de Google Workspace. En Google Chat abre el espacio → nombre del espacio → Apps e integraciones → Webhooks → Agregar webhook. Copia la URL aquí.') + '</label>' +
             '<input type="url" name="chatWebhook" maxlength="500" placeholder="https://chat.googleapis.com/v1/spaces/…" value="' + esc(pr.chatWebhook) + '"></div>' +
           '<div class="full hint">Se avisa: inicio y cierre de sprints, cambios de alcance, impedimentos del daily, quién no registró el daily y solicitudes de cambio de línea base.' +
-            (pr.chatWebhook ? ' <a href="#" id="lnkProbarChat">Enviar mensaje de prueba</a>' : '') + '</div>' +
+            (pr.chatWebhook || pr.telegramChatId ? ' <a href="#" id="lnkProbarChat">Enviar mensaje de prueba</a>' : '') + '</div>' +
         '</div></div></details></div>' +
         '<div class="btn-row" style="margin-top:20px;justify-content:flex-end">' +
           '<button id="btnCancel">Cancelar</button><button class="primary" id="btnSave">' + (editar ? 'Guardar cambios' : 'Crear proyecto') + '</button></div></div>';
@@ -663,7 +667,19 @@
       actualizarDias();
 
       const lpc = document.getElementById('lnkProbarChat');
-      if (lpc) lpc.onclick = function (e) { e.preventDefault(); api('probarChat', { proyectoId: pr.id }).then(function () { toast('Mensaje enviado a Google Chat', 'ok'); }).catch(err); };
+      if (lpc) lpc.onclick = function (e) { e.preventDefault(); api('probarChat', { proyectoId: pr.id }).then(function (r) { toast('Mensaje enviado a ' + ((r && r.enviados) || []).join(' y '), 'ok'); }).catch(err); };
+      const btg = document.getElementById('btnDetectarTg');
+      if (btg) btg.onclick = function () {
+        const caja = document.getElementById('tgGrupos');
+        caja.textContent = 'Buscando grupos…';
+        api('telegramDetectar', { proyectoId: pr.id }).then(function (r) {
+          if (!r.chats.length) { caja.textContent = 'No encontré grupos. Agrega el bot al grupo, escribe un mensaje ahí y vuelve a intentar.'; return; }
+          caja.innerHTML = 'Elige el grupo: ' + r.chats.map(function (c) { return '<a href="#" data-tg="' + esc(c.id) + '">' + esc(c.titulo) + '</a>'; }).join(' · ');
+          caja.querySelectorAll('[data-tg]').forEach(function (a) {
+            a.onclick = function (e) { e.preventDefault(); fp.querySelector('[name=telegramChatId]').value = a.getAttribute('data-tg'); caja.textContent = 'Grupo elegido: ' + a.textContent + '. Guarda los cambios y luego envía el mensaje de prueba.'; };
+          });
+        }).catch(function (e) { caja.textContent = ''; err(e); });
+      };
       document.getElementById('btnCancel').onclick = function () {
         editar ? go('proyecto', { id: pr.id }) : go('lista', { tipo: tipo });
       };

@@ -23,6 +23,7 @@ Todo corre en un solo contenedor (Coolify / Docker):
    - `ADMIN_EMAIL` = tu correo
    - `ADMIN_PASSWORD_INICIAL` = una contraseña temporal. Al primer ingreso se pide cambiarla.
    - Opcional: `SMTP_*` para enviar correos, `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET` para "Entrar con Google". En Google Cloud, la URI de redirección es `https://myway.kroko.store/auth/google/callback`.
+   - Opcional: `TELEGRAM_BOT_TOKEN` para enviar los avisos de cada proyecto a un grupo de Telegram (ver abajo).
 5. **Deploy.** Comprueba que funciona en `https://myway.kroko.store/salud`.
 
 ## Primeros pasos
@@ -30,6 +31,15 @@ Todo corre en un solo contenedor (Coolify / Docker):
 1. Entra con tu correo y la contraseña inicial, y crea tu contraseña definitiva.
 2. **Ajustes → Usuarios → + Nuevo usuario.** Luego pulsa **Enlace de acceso** y envíaselo a la persona. Con ese enlace crea su contraseña. Vence en 72 horas y sirve una sola vez. También sirve para restablecer una contraseña olvidada.
 3. **Ajustes → Parámetros:** activa el conector de Claude.
+
+## Avisos en Telegram
+
+1. En Telegram abre **@BotFather**, envía `/newbot`, elige un nombre (por ejemplo "MyWay Avisos") y un usuario terminado en `bot`. Copia el token que te da.
+2. En Coolify agrega la variable `TELEGRAM_BOT_TOKEN` con ese token y vuelve a desplegar.
+3. Agrega el bot al grupo de Telegram del proyecto y escribe cualquier mensaje en el grupo.
+4. En MyWay: proyecto → **Configuración → Avisos en chat → Detectar grupo**, elige el grupo, guarda y pulsa **Enviar mensaje de prueba**.
+
+Se avisa: inicio y cierre de sprints, cambios de alcance, impedimentos del daily, quién no registró el daily y solicitudes de cambio de línea base. Si el envío a Telegram falla, el aviso de daily pendiente al Scrum Master sale por correo.
 
 ## Desarrollo
 

@@ -65,6 +65,9 @@ function iniciar(opciones) {
     a.Auth._reset(); a.Db._reset();
     if (op.url && a.ajuste_('conector.url') !== op.url) a.api('saveAjustes', { valores: { 'conector.url': op.url } });
   });
+  // Bot de Telegram (avisos de proyectos): solo vive en la variable de entorno, se copia al arrancar
+  if (process.env.TELEGRAM_BOT_TOKEN) almacen.setProp('TELEGRAM_BOT_TOKEN', String(process.env.TELEGRAM_BOT_TOKEN).trim()); else almacen.delProp('TELEGRAM_BOT_TOKEN');
+  if (process.env.TELEGRAM_API) almacen.setProp('TELEGRAM_API', process.env.TELEGRAM_API); else almacen.delProp('TELEGRAM_API');
   if (!almacen.getProp('CONECTOR_SECRETO')) almacen.setProp('CONECTOR_SECRETO', 'srv_' + crypto.randomBytes(24).toString('hex'));
 
   // Contraseña inicial del administrador (se pide cambiarla en el primer ingreso)
