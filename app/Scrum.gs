@@ -463,7 +463,7 @@ function apiGetSprint_(q) {
   const deco = function (h) { return Object.assign({}, h, { dor: estadoDoR_(h), responsable: nombreUsuario_(h.responsableEmail) }); };
   return {
     proyecto: { id: p.id, nombre: p.nombre, duracionSprintDias: p.duracionSprintDias },
-    sprint: Object.assign({}, s, { nombre: nombreSprint_(s) }),
+    sprint: Object.assign({}, s, { nombre: nombreSprint_(s), inicioEfectivo: inicioSprint_(s) }),
     historias: hs.map(deco), disponibles: listas.map(deco),
     capacidad: capacidadSprint_(p, s, hs),
     burndown: s.estado === 'Planificado' ? null : burndownSprint_(p, s),
@@ -632,7 +632,7 @@ function apiCerrarSprint_(q) {
 function burndownSprint_(p, s) {
   const cal = calendarioProyecto_(p);
   const hoy = hoy_();
-  const dias = Calc.diasHabilesEntre(s.fechaInicio, s.fechaFin, cal);
+  const dias = Calc.diasHabilesEntre(inicioSprint_(s), s.fechaFin, cal);
   const filas = Db.where('SprintHistorias', { sprintId: s.id });
   const movs = Db.where('MovimientosHistoria', { proyectoId: p.id }).filter(function (m) { return m.sprintId === s.id; });
   const comprometido = Number(s.puntosComprometidos) || filas.filter(function (f) { return f.tipo !== 'AGREGADA'; }).reduce(function (a, f) { return a + (Number(f.puntos) || 0); }, 0);
@@ -676,7 +676,7 @@ function apiGetTablero_(q) {
     };
   });
   return {
-    sprint: Object.assign({}, s, { nombre: nombreSprint_(s), diasRestantes: s.estado === 'Activo' ? Math.max(0, Calc.contarHabiles(hoy > s.fechaInicio ? Calc.addDays(hoy, 1) : s.fechaInicio, s.fechaFin, cal)) : null }),
+    sprint: Object.assign({}, s, { nombre: nombreSprint_(s), inicioEfectivo: inicioSprint_(s), diasRestantes: s.estado === 'Activo' ? Math.max(0, Calc.contarHabiles(hoy > s.fechaInicio ? Calc.addDays(hoy, 1) : s.fechaInicio, s.fechaFin, cal)) : null }),
     sprints: sprints.map(function (x) { return { id: x.id, nombre: nombreSprint_(x), estado: x.estado }; }),
     columnas: ESTADOS_HISTORIA.map(function (e) {
       const cards = hs.filter(function (h) { return h.estado === e; });
@@ -750,8 +750,17 @@ function miembrosDaily_(p) {
     .map(function (m) { return String(m.email).toLowerCase(); });
 }
 
+/** Inicio efectivo del sprint: el real si se inició antes de lo planificado; si no, el planificado. */
+function inicioSprint_(s) {
+  return s && s.fechaInicioReal && s.fechaInicioReal < s.fechaInicio ? s.fechaInicioReal : (s ? s.fechaInicio : '');
+}
+
+/** Sprint iniciado que cubre la fecha (desde su inicio efectivo). */
 function sprintEnFecha_(pid, fecha) {
-  return sprintsProyecto_(pid).filter(function (s) { return s.estado !== 'Planificado' && fecha >= s.fechaInicio && fecha <= s.fechaFin; })[0] || null;
+  const cubre = sprintsProyecto_(pid).filter(function (s) {
+    return s.estado !== 'Planificado' && fecha >= inicioSprint_(s) && fecha <= s.fechaFin;
+  });
+  return cubre.filter(function (s) { return s.estado === 'Activo'; })[0] || cubre[0] || null;
 }
 
 function apiGetDaily_(q) {
@@ -773,7 +782,7 @@ function apiGetDaily_(q) {
     permisos: { registrar: Auth.can(p.id, 'DAILY') && !Auth.cerrado(p.id) && miembrosDaily_(p).indexOf(Auth.email()) >= 0, gestionar: Auth.can(p.id, 'SPRINT_GESTIONAR') }
   };
   if (!s) return Object.assign(base, { sprint: null, filas: [], dias: [], mio: null, impedimentos: [] });
-  const dias = Calc.diasHabilesEntre(s.fechaInicio, s.fechaFin, cal);
+  const dias = Calc.diasHabilesEntre(inicioSprint_(s), s.fechaFin, cal);
   const personas = miembrosDaily_(p);
   registros.forEach(function (r) { const e = String(r.email).toLowerCase(); if (personas.indexOf(e) < 0 && r.sprintId === s.id) personas.push(e); });
   const idx = {};
@@ -793,7 +802,7 @@ function apiGetDaily_(q) {
   const mio = idx[yo + '|' + hoy] || null;
   const enSprint = registros.filter(function (r) { return r.sprintId === s.id; });
   return Object.assign(base, {
-    sprint: Object.assign({}, s, { nombre: nombreSprint_(s) }), dias: dias,
+    sprint: Object.assign({}, s, { nombre: nombreSprint_(s), inicioEfectivo: inicioSprint_(s) }), dias: dias,
     reuniones: dias.map(function (d) { return { fecha: d, realizado: reuniones[d] === undefined ? null : !!reuniones[d] }; }),
     filas: filas, mio: mio,
     historial: enSprint.filter(function (r) { return q.fecha ? r.fecha === q.fecha : r.fecha === (dias.indexOf(hoy) >= 0 ? hoy : dias[dias.length - 1]); })
@@ -1097,8 +1106,9 @@ function apiGetDashboardScrum_(q) {
     const enS = hs.filter(function (h) { return h.sprintId === act.id; });
     const agregados = Db.where('SprintHistorias', { sprintId: act.id }).filter(function (sh) { return sh.tipo === 'AGREGADA' && sh.resultado !== 'QUITADA'; })
       .reduce(function (a, sh) { return a + (Number(sh.puntos) || 0); }, 0);
-    const totalDias = Calc.contarHabiles(act.fechaInicio, act.fechaFin, cal);
-    const transcurridos = hoy < act.fechaInicio ? 0 : Calc.contarHabiles(act.fechaInicio, hoy > act.fechaFin ? act.fechaFin : hoy, cal);
+    const iniAct = inicioSprint_(act);
+    const totalDias = Calc.contarHabiles(iniAct, act.fechaFin, cal);
+    const transcurridos = hoy < iniAct ? 0 : Calc.contarHabiles(iniAct, hoy > act.fechaFin ? act.fechaFin : hoy, cal);
     sprintActual = { id: act.id, nombre: nombreSprint_(act), objetivo: act.objetivo, fechaFin: act.fechaFin,
       puntos: enS.reduce(function (a, h) { return a + puntosDe_(h); }, 0), hechos: enS.filter(function (h) { return h.estado === ESTADO_HECHO; }).reduce(function (a, h) { return a + puntosDe_(h); }, 0),
       comprometidos: Number(act.puntosComprometidos) || 0, agregados: agregados, diasRestantes: Math.max(0, totalDias - transcurridos), tiempoPct: totalDias ? Calc.round(transcurridos / totalDias, 3) : 0 };
@@ -1359,7 +1369,7 @@ function pendientesScrum_() {
     const act = sprintActivo_(p.id);
     const cal = calendarioProyecto_(p);
     const yoM = Db.where('Miembros', { proyectoId: p.id }).filter(function (m) { return m.activo && String(m.email).toLowerCase() === yo; })[0];
-    if (act && yoM && rolTiene_(yoM, 'DAILY') && rolTiene_(yoM, 'AVANCE_PROPIO') && Calc.esHabil(hoy, cal) && hoy >= act.fechaInicio && hoy <= act.fechaFin && !Auth.ausente(yo, hoy) &&
+    if (act && yoM && rolTiene_(yoM, 'DAILY') && rolTiene_(yoM, 'AVANCE_PROPIO') && Calc.esHabil(hoy, cal) && hoy >= inicioSprint_(act) && hoy <= act.fechaFin && !Auth.ausente(yo, hoy) &&
       !Db.where('Daily', { proyectoId: p.id, fecha: hoy }).some(function (d) { return String(d.email).toLowerCase() === yo; })) {
       out.daily.push({ proyectoId: p.id, proyecto: p.nombre, sprint: nombreSprint_(act) });
     }
@@ -1384,7 +1394,7 @@ function faltantesDaily_() {
   const out = [];
   Db.all('Proyectos').filter(function (p) { return p.tipo === 'SCRUM' && p.estado === 'Activo'; }).forEach(function (p) {
     const act = sprintActivo_(p.id);
-    if (!act || hoy < act.fechaInicio || hoy > act.fechaFin || !Calc.esHabil(hoy, calendarioProyecto_(p))) return;
+    if (!act || hoy < inicioSprint_(act) || hoy > act.fechaFin || !Calc.esHabil(hoy, calendarioProyecto_(p))) return;
     const hechos = {};
     Db.where('Daily', { proyectoId: p.id, fecha: hoy }).forEach(function (d) { hechos[String(d.email).toLowerCase()] = true; });
     const faltan = miembrosDaily_(p).filter(function (e) { return !hechos[e] && !Auth.ausente(e, hoy); });
