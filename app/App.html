@@ -867,6 +867,7 @@
       a.parametros.forEach(function (p) { if (grupos.indexOf(p.grupo) < 0) grupos.push(p.grupo); });
       const campo = function (p) {
         const id = 'aj_' + p.clave.replace(/\./g, '_');
+        if (window.MYWAY_SERVER && p.clave === 'conector.url') return ''; // en el servidor es la misma app
         if (p.tipo === 'bool') return '<div class="full"><label class="check"><input type="checkbox" data-k="' + p.clave + '"' + (p.valor ? ' checked' : '') + '> ' + esc(p.nombre) + '</label></div>';
         if (p.tipo === 'dias') {
           const sel = String(p.valor).split(',');
@@ -877,7 +878,9 @@
         }
         const val = p.tipo === 'pct' ? Math.round(p.valor * 100) : p.valor;
         const suf = p.tipo === 'pct' ? ' (%)' : p.tipo === 'hora' ? ' (0–23 h)' : '';
-        return '<div><label for="' + id + '">' + esc(p.nombre) + suf + '</label><input id="' + id + '" type="number" data-k="' + p.clave + '" data-tipo="' + p.tipo + '" value="' + esc(val) + '" min="0"' + (p.tipo === 'hora' ? ' max="23"' : '') + '></div>';
+        return '<div><label for="' + id + '">' + esc(p.nombre) + suf + '</label>' + (p.tipo === 'texto'
+          ? '<input id="' + id + '" type="text" data-k="' + p.clave + '" data-tipo="texto" value="' + esc(val) + '">'
+          : '<input id="' + id + '" type="number" data-k="' + p.clave + '" data-tipo="' + p.tipo + '" value="' + esc(val) + '" min="0"' + (p.tipo === 'hora' ? ' max="23"' : '') + '>') + '</div>';
       };
       body.innerHTML = grupos.map(function (g) {
         return '<div class="card" style="margin-bottom:14px"><h3 style="margin-bottom:12px">' + esc(g) + '</h3>' +

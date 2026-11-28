@@ -63,7 +63,7 @@ function iniciar(opciones) {
   // Dirección del conector de Claude = esta misma app
   entorno.ejecutar(op.admin, a => {
     a.Auth._reset(); a.Db._reset();
-    if (op.url && !a.ajuste_('conector.url')) a.api('saveAjustes', { valores: { 'conector.url': op.url } });
+    if (op.url && a.ajuste_('conector.url') !== op.url) a.api('saveAjustes', { valores: { 'conector.url': op.url } });
   });
   if (!almacen.getProp('CONECTOR_SECRETO')) almacen.setProp('CONECTOR_SECRETO', 'srv_' + crypto.randomBytes(24).toString('hex'));
 
