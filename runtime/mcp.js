@@ -14,6 +14,7 @@ function texto(data) {
 const LECTURA = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const ESCRITURA = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
 const proyecto = z.string().min(1).describe('Nombre (o parte del nombre) o código del proyecto, por ejemplo "SAI-WEB" o "PRY-0001".');
+const PUNTOS = z.union([0, 1, 2, 3, 5, 8, 13, 21, 34].map(n => z.literal(n)));
 
 const HERRAMIENTAS = [
   ['quien_soy', 'Quién soy', 'Muestra con qué usuario de la app está conectado Claude y la fecha de hoy.', {}, LECTURA, 'quienSoy'],
@@ -41,8 +42,22 @@ const HERRAMIENTAS = [
       comentario: z.string().optional().describe('Obligatorio para "Observado": qué se observó.'), motivo: z.string().optional().describe('Motivo del desfase, si la app lo pide.') }, ESCRITURA, 'moverHistoria'],
   ['crear_historia', 'Crear historia de usuario', 'Crea una historia en el backlog de un proyecto Scrum (si quien la crea no es el Product Owner, queda como borrador). Muestra la historia a la persona y confirma antes de crearla.',
     { proyecto, titulo: z.string().min(3), como: z.string().optional().describe('Tipo de usuario.'), quiero: z.string().optional(), para: z.string().optional(),
-      criterios: z.string().optional().describe('Criterios de aceptación, uno por línea.'), puntos: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3), z.literal(5), z.literal(8), z.literal(13), z.literal(21), z.literal(34)]).optional(),
+      criterios: z.string().optional().describe('Criterios de aceptación, uno por línea.'), puntos: PUNTOS.optional(),
       prioridad: z.enum(['Must', 'Should', 'Could', "Won't"]).optional(), codigo: z.string().optional() }, ESCRITURA, 'crearHistoria'],
+  ['editar_historia', 'Editar historia de usuario', 'Cambia los datos de una historia existente de un proyecto Scrum. Solo para el administrador o el líder del proyecto. Envía únicamente los campos que cambian. Si la historia está en un sprint en curso y cambian los puntos, es un cambio de alcance y requiere justificación. Muestra los cambios a la persona y confirma antes de guardarlos.',
+    { proyecto, historia: z.string().min(1).describe('Código (PB-06), id (HU-0001) o parte del título.'), titulo: z.string().min(3).optional(),
+      como: z.string().optional().describe('Tipo de usuario.'), quiero: z.string().optional(), para: z.string().optional(),
+      criterios: z.string().optional().describe('Criterios de aceptación, uno por línea (reemplaza los actuales).'), puntos: PUNTOS.optional(),
+      prioridad: z.enum(['Must', 'Should', 'Could', "Won't"]).optional(), codigo: z.string().optional(),
+      responsable: z.string().optional().describe('Correo o nombre de un miembro del proyecto; "nadie" para quitarlo.'),
+      justificacion: z.string().optional().describe('Obligatoria si se reestima una historia de un sprint en curso (al menos 10 caracteres).') }, ESCRITURA, 'editarHistoria'],
+  ['aprobar_historia', 'Aprobar historia (borrador)', 'Aprueba una historia en borrador de un proyecto Scrum para que pase al backlog. Solo para el administrador o el líder del proyecto. Para ver los borradores usa ver_backlog con filtro "por_aprobar". Confirma con la persona antes de aprobar.',
+    { proyecto, historia: z.string().min(1).describe('Código (PB-06), id (HU-0001) o parte del título.') }, ESCRITURA, 'aprobarHistoria'],
+  ['asignar_a_sprint', 'Asignar historia a un sprint', 'Asigna una historia lista (aprobada, estimada y con criterios) a un sprint, o la devuelve al backlog con sprint "backlog". Solo para el administrador o el líder del proyecto. Si el sprint ya está en curso es un cambio de alcance y requiere justificación. Confirma con la persona antes de asignar.',
+    { proyecto, historia: z.string().min(1).describe('Código (PB-06), id (HU-0001) o parte del título.'),
+      sprint: z.string().min(1).describe('Número o nombre del sprint ("3", "Sprint 3"), "actual", "siguiente" o "backlog" para quitarla del sprint.'),
+      fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Fecha comprometida dentro del sprint (aaaa-mm-dd). Por defecto, el fin del sprint.'),
+      justificacion: z.string().optional().describe('Obligatoria si el sprint ya está en curso (al menos 10 caracteres).') }, ESCRITURA, 'asignarASprint'],
   ['reportar_avance', 'Reportar avance de actividad', 'Reporta el % de avance de una actividad de un proyecto tradicional. Confirma con la persona antes de reportar.',
     { proyecto, actividad: z.string().min(1).describe('Código EDT (1.2) o parte del nombre.'), avance_pct: z.number().min(0).max(100),
       comentario: z.string().optional(), motivo: z.string().optional().describe('Motivo del desfase, si la app lo pide.') }, ESCRITURA, 'reportarAvance',
@@ -51,7 +66,8 @@ const HERRAMIENTAS = [
 
 const INSTRUCCIONES = 'Conector de MyWay, el sistema de seguimiento de proyectos de la empresa (Scrum y Tradicional). ' +
   'Responde en español. Para saber cómo va un proyecto usa resumen_proyecto. Antes de registrar, mover o crear algo, muestra a la persona lo que vas a hacer y pide su confirmación. ' +
-  'Si la app responde que falta el motivo del desfase, pregúntaselo a la persona usando las opciones que devuelve.';
+  'Si la app responde que falta el motivo del desfase, pregúntaselo a la persona usando las opciones que devuelve. ' +
+  'editar_historia, aprobar_historia y asignar_a_sprint son solo para el administrador o el líder del proyecto (campo "lider" de listar_proyectos).';
 
 function crearServidorMcp(llamar) {
   const s = new McpServer({ name: 'myway', version: VERSION }, { instructions: INSTRUCCIONES });
