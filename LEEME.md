@@ -32,6 +32,15 @@ Todo corre en un solo contenedor (Coolify / Docker):
 2. **Ajustes → Usuarios → + Nuevo usuario.** Luego pulsa **Enlace de acceso** y envíaselo a la persona. Con ese enlace crea su contraseña. Vence en 72 horas y sirve una sola vez. También sirve para restablecer una contraseña olvidada.
 3. **Ajustes → Parámetros:** activa el conector de Claude.
 
+## Conector de Claude
+
+Desde Claude se puede hacer casi todo lo que se hace en la web, con los mismos permisos de cada persona: historias, tareas, épicas, sprints, daily, eventos y acuerdos, cronograma, línea base, riesgos, incidencias, costos, lecciones, cierre, equipo, usuarios, áreas, roles, feriados, motivos y parámetros.
+
+- **Solo en la web:** las llaves del conector, los parámetros del conector, el enlace de acceso de los usuarios y la descarga a Excel.
+- **Solo administrador o líder del proyecto:** editar, aprobar y asignar historias, y crear, generar, editar, iniciar y cerrar sprints.
+- **Eliminar, quitar personas o cerrar un proyecto:** la app no lo hace sin `confirmar: true`. La primera llamada solo devuelve la pregunta "¿Seguro…?", y Claude debe hacérsela a la persona antes de confirmar.
+- Límite: 60 llamadas por minuto por llave.
+
 ## Avisos en Telegram
 
 1. En Telegram abre **@BotFather**, envía `/newbot`, elige un nombre (por ejemplo "MyWay Avisos") y un usuario terminado en `bot`. Copia el token que te da.

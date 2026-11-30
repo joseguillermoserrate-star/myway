@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node test/servidor.test.js && node test/telegram.test.js"
+    "test": "node test/servidor.test.js && node test/conector.test.js && node test/telegram.test.js"
   },
   "license": "ISC",
   "dependencies": {

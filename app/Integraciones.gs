@@ -569,7 +569,7 @@ const ACCIONES_CONECTOR = {
   crearHistoria: function (q) {
     const p = resolverProyecto_(q.proyecto);
     const r = apiSaveHistoria_({ proyectoId: p.id, titulo: q.titulo, como: q.como, quiero: q.quiero, para: q.para, criterios: q.criterios,
-      puntos: q.puntos == null ? '' : q.puntos, prioridad: q.prioridad || 'Should', codigo: q.codigo || '' });
+      puntos: q.puntos == null ? '' : q.puntos, prioridad: q.prioridad || 'Should', codigo: q.codigo || '', epicaId: q.epica ? resolverEpica_(p, q.epica) : '' });
     return { mensaje: 'Historia creada en ' + p.nombre + (r.historia.aprobada ? '.' : ' como borrador: el Product Owner debe aprobarla.'), id: r.historia.id, advertencias: r.advertencias };
   },
 
@@ -580,7 +580,8 @@ const ACCIONES_CONECTOR = {
     const cambios = {};
     ['titulo', 'como', 'quiero', 'para', 'criterios', 'prioridad', 'codigo', 'puntos'].forEach(function (k) { if (q[k] != null) cambios[k] = q[k]; });
     if (q.responsable != null) cambios.responsableEmail = resolverMiembro_(p, q.responsable);
-    if (!Object.keys(cambios).length) throw new Error('Indica qué cambiar: título, como, quiero, para, criterios, puntos, prioridad, código o responsable.');
+    if (q.epica != null) cambios.epicaId = resolverEpica_(p, q.epica);
+    if (!Object.keys(cambios).length) throw new Error('Indica qué cambiar: título, como, quiero, para, criterios, puntos, prioridad, código, épica o responsable.');
     const r = apiSaveHistoria_(Object.assign(cambios, { id: h.id, proyectoId: p.id, justificacion: q.justificacion || '' }));
     const n = r.historia;
     return { mensaje: '"' + n.titulo + '" (' + (n.codigo || n.id) + ') actualizada en ' + p.nombre + '. Preparación: ' + estadoDoR_(n) + '.', advertencias: r.advertencias };
