@@ -105,11 +105,19 @@ function cliente(base) {
   const herramienta = (k, name, args) => fetch(base + '/mcp/' + k, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
     body: JSON.stringify({ jsonrpc: '2.0', id: ++rpc, method: 'tools/call', params: { name, arguments: args } }) }).then(x => x.json()).then(x => ({ error: !!x.result.isError, texto: x.result.content[0].text }));
   assert((await c2.api('saveMiembro', { proyectoId: pid, email: 'dev@empresa.com', rolProyecto: 'Equipo' })).ok);
-  assert((await c2.api('generarSprints', { proyectoId: pid })).ok);
   const dv = cliente(base); await dv.form('/ingresar', { email: 'dev@empresa.com', clave: 'ClaveDelDev#123' });
   const llaveDev = (JSON.stringify((await dv.api('conectorCrearLlave', { nombre: 'dev' })).data).match(/spk_[0-9a-f]{64}/) || [])[0];
   assert(llaveDev);
-  let t = await herramienta(llaveDev, 'crear_historia', { proyecto: pid, titulo: 'Exportar reporte de ventas' });
+  let t = await herramienta(llaveDev, 'crear_sprint', { proyecto: pid });
+  assert(t.error && /administrador o el líder/.test(t.texto), t.texto); ok('MCP: miembro no puede crear sprints');
+  t = await herramienta(llave, 'crear_sprint', { proyecto: pid, objetivo: 'Primer entregable' });
+  assert(!t.error && /Sprint 1 creado/.test(t.texto) && /01\/12\/2026/.test(t.texto), t.texto); ok('MCP: líder crea sprint');
+  t = await herramienta(llave, 'crear_sprint', { proyecto: pid, inicio: '2026-12-03', fin: '2026-12-10' });
+  assert(t.error && /se cruzan/.test(t.texto), t.texto); ok('MCP: no crea sprints con fechas cruzadas');
+  t = await herramienta(llave, 'crear_sprint', { proyecto: pid, nombre: 'Sprint Navidad' });
+  assert(!t.error && /Sprint Navidad creado/.test(t.texto), t.texto); ok('MCP: crea el siguiente sprint a continuación');
+  assert((await c2.api('generarSprints', { proyectoId: pid })).ok);
+  t = await herramienta(llaveDev, 'crear_historia', { proyecto: pid, titulo: 'Exportar reporte de ventas' });
   assert(!t.error && /borrador/.test(t.texto), t.texto); ok('MCP: miembro crea borrador');
   t = await herramienta(llaveDev, 'aprobar_historia', { proyecto: pid, historia: 'Exportar reporte' });
   assert(t.error && /administrador o el líder/.test(t.texto), t.texto); ok('MCP: miembro no puede aprobar');

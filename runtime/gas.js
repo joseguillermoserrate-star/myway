@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { libro } = require('./almacen');
 
-const ORDEN = ['Config.gs', 'Calc.gs', 'Db.gs', 'Auth.gs', 'Validar.gs', 'Api.gs', 'Ajustes.gs', 'Tradicional.gs', 'Control.gs', 'Scrum.gs', 'Integraciones.gs', 'Setup.gs', 'Code.gs'];
+const ORDEN = ['Config.gs', 'Calc.gs', 'Db.gs', 'Auth.gs', 'Validar.gs', 'Api.gs', 'Ajustes.gs', 'Tradicional.gs', 'Control.gs', 'Scrum.gs', 'Integraciones.gs', 'Conector.gs', 'Setup.gs', 'Code.gs'];
 
 /**
  * opciones: { dirApp, almacen, adminEmail, urlPublica, correo: fn(o) | null, ahora: fn() | null }

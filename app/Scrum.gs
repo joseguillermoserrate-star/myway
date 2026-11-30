@@ -32,6 +32,7 @@ const ACCIONES_SCRUM = {
   deleteTarea: apiDeleteTarea_,
   listSprints: apiListSprints_,
   generarSprints: apiGenerarSprints_,
+  crearSprint: apiCrearSprint_,
   saveSprint: apiSaveSprint_,
   getSprint: apiGetSprint_,
   asignarHistoriaSprint: apiAsignarHistoriaSprint_,
@@ -376,6 +377,32 @@ function apiGenerarSprints_(q) {
   }
   if (!nuevos.length) throw new Error('Ya hay sprints planificados hasta la fecha fin del proyecto.');
   return Db.tx(function (tx) { return nuevos.map(function (n) { return tx.insert('Sprints', n); }); });
+}
+
+/**
+ * Crea un sprint suelto a continuación del último (o en las fechas indicadas).
+ * Por defecto empieza el día hábil siguiente al último sprint y dura lo configurado en el proyecto.
+ */
+function apiCrearSprint_(q) {
+  const p = proyectoScrum_(q.proyectoId);
+  Auth.require(p.id, 'SPRINT_GESTIONAR');
+  const cal = calendarioProyecto_(p);
+  const dur = Number(p.duracionSprintDias) || ajuste_('scrum.duracionSprint');
+  const existentes = sprintsProyecto_(p.id);
+  const ultimo = existentes[existentes.length - 1];
+  const ini = q.fechaInicio ? Validar.fecha(q.fechaInicio, 'Inicio del sprint', true)
+    : Calc.sumarHabiles(ultimo ? Calc.addDays(ultimo.fechaFin, 1) : p.fechaInicio, 0, cal);
+  const fin = q.fechaFin ? Validar.fecha(q.fechaFin, 'Fin del sprint', true) : Calc.sumarHabiles(ini, dur - 1, cal);
+  if (fin < ini) throw new Error('El fin del sprint no puede ser anterior a su inicio.');
+  if (!Calc.contarHabiles(ini, fin, cal)) throw new Error('El sprint no tiene días hábiles.');
+  const cruce = existentes.filter(function (x) { return !(fin < x.fechaInicio || ini > x.fechaFin); })[0];
+  if (cruce) throw new Error('Las fechas se cruzan con ' + nombreSprint_(cruce) + ' (' + cruce.fechaInicio + ' a ' + cruce.fechaFin + ').');
+  if (ultimo && ini < ultimo.fechaInicio) throw new Error('El nuevo sprint debe ir después de ' + nombreSprint_(ultimo) + ' (termina el ' + ultimo.fechaFin + ').');
+  const numero = ultimo ? Number(ultimo.numero) + 1 : 1;
+  return Db.tx(function (tx) {
+    return tx.insert('Sprints', { proyectoId: p.id, numero: numero, nombre: txt_(q.nombre, 80) || 'Sprint ' + numero, objetivo: txt_(q.objetivo, 500),
+      fechaInicio: ini, fechaFin: fin, estado: 'Planificado', puntosComprometidos: '', puntosCompletados: '' });
+  });
 }
 
 function crearSprintSiguiente_(tx, p, previo) {
