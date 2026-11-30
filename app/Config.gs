@@ -69,6 +69,7 @@ const ROLES_INICIALES = [
 
 /** Parámetros generales (Ajustes → Parámetros). */
 const AJUSTES_DEF = [
+  { clave: 'avance.respetarPredecesoras', grupo: 'Avance', tipo: 'bool', defecto: true, nombre: 'No permitir avanzar una actividad mientras sus predecesoras no terminen (se puede adelantar si no tiene dependencias)' },
   { clave: 'escalamiento.dias', grupo: 'Gestión de cambios', tipo: 'number', defecto: 5, nombre: 'Escalar si la fecha fin se mueve más de (días hábiles)', min: 0 },
   { clave: 'escalamiento.pct', grupo: 'Gestión de cambios', tipo: 'pct', defecto: 0.10, nombre: 'o si se mueve más del (% de la duración del proyecto)', min: 0 },
   { clave: 'escalamiento.solicitanteAprueba', grupo: 'Gestión de cambios', tipo: 'bool', defecto: false, nombre: 'Permitir que quien solicita un cambio escalado también lo apruebe' },

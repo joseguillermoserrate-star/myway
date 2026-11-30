@@ -145,6 +145,13 @@ const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/La_Paz' 
   await bien('solicitar_linea_base', { proyecto: tid }, /v1 .*vigente/); ok('congelar línea base');
   await bien('reportar_avance', { proyecto: tid, actividad: 'Inventario', avance_pct: 30 });
   assert((await bien('ver_historial_avance', { proyecto: tid })).includes('30%')); ok('historial de avance');
+  await mal('gestionar_actividad', { proyecto: tid, accion: 'editar', actividad: 'Copiar', predecesoras: '9.9' }, /no existe la actividad 9.9/);
+  await bien('gestionar_actividad', { proyecto: tid, accion: 'editar', actividad: 'Copiar', predecesoras: '1.1' }, /actualizada/);
+  await mal('reportar_avance', { proyecto: tid, actividad: 'Copiar', avance_pct: 10 }, /depende de 1.1 Inventario \(va 30%\)/); ok('no avanza si la predecesora no terminó');
+  await bien('reportar_avance', { proyecto: tid, actividad: 'Inventario', avance_pct: 100 });
+  await bien('reportar_avance', { proyecto: tid, actividad: 'Copiar', avance_pct: 10 }, /10%/); ok('se adelanta una actividad futura cuando su predecesora terminó');
+  await bien('cambiar_parametro', { clave: 'avance.respetarPredecesoras', valor: false });
+  await bien('cambiar_parametro', { clave: 'avance.respetarPredecesoras', valor: true }); ok('la regla de dependencias se configura en Parámetros');
   await bien('registrar_desfase', { proyecto: tid, actividad: 'Inventario', motivo: 'DEP', dias_impacto: 2 }, /registrado/);
   await bien('gestionar_actividad', { proyecto: tid, accion: 'editar', actividad: 'Copiar', fin: '2027-01-29' });
   await bien('solicitar_linea_base', { proyecto: tid, tipo_cambio: 'tiempo', justificacion: 'Sistemas entrega los servidores tarde' }, /v2/);

@@ -209,31 +209,40 @@
       const g = c.permisos.avanceTodos, yo = c.permisos.email;
       const abiertas = c.actividades.filter(function (a) { return a.estado !== 'Suspendida' && a.estado !== 'Finalizada'; })
         .filter(function (a) { return (g && todas) || String(a.responsableEmail).toLowerCase() === yo; });
-      // Solo lo que ya empezó (o ya tiene avance); lo futuro queda aparte para no distraer
+      // Arriba lo que ya empezó (o ya tiene avance); lo futuro va aparte y también se puede adelantar
       const lista = abiertas.filter(function (a) { return (a.lbInicio || a.fechaInicioPlan) <= c.hoy || (a.avanceReal || 0) > 0; })
         .sort(function (a, b) { return (b.esperadoPct * 100 - (b.avanceReal || 0)) - (a.esperadoPct * 100 - (a.avanceReal || 0)); });
       const proximas = abiertas.filter(function (a) { return lista.indexOf(a) < 0; })
         .sort(function (a, b) { return (a.lbInicio || a.fechaInicioPlan) < (b.lbInicio || b.fechaInicioPlan) ? -1 : 1; });
+      // Una fila con casilla de %; si una predecesora no terminó, queda bloqueada (dependencia fin a inicio)
+      const filaAvance = function (a, futura) {
+        const info = esc(a.codigoEdt) + (todas ? ' · ' + esc(a.responsable || 'sin responsable') : '') +
+          (futura ? ' · empieza ' + f(a.lbInicio || a.fechaInicioPlan) : '') + ' · termina ' + f(a.lbFin || a.fechaFinPlan);
+        if (a.bloqueadaPor) {
+          return '<div class="pend bloqueada"><div><b>' + (a.esHito ? '◆ ' : '') + esc(a.nombre) + '</b>' +
+            '<div class="small muted">' + info + '</div><div class="small" style="color:var(--amarillo)">🔒 Espera a que termine ' + esc(a.bloqueadaPor) + '</div></div>' +
+            '<div class="pbar-wrap">' + miniAvance(a.avanceReal || 0, a.esperadoPct, a.atrasada) + '</div></div>';
+        }
+        return '<div class="pend" data-id="' + esc(a.id) + '" data-actual="' + (a.avanceReal || 0) + '"><div><b>' + (a.esHito ? '◆ ' : '') + esc(a.nombre) + '</b>' +
+          '<div class="small muted">' + info +
+          (a.atrasada ? ' · <span style="color:var(--amarillo)">debería ir en ' + Math.round(a.esperadoPct * 100) + '%</span>' : '') +
+          (futura ? ' · <span style="color:var(--verde)">adelantada</span>' : '') +
+          ' · <a href="#" data-fecha>otra fecha</a></div>' +
+          '<input type="date" name="fecha" value="' + esc(c.hoy) + '" max="' + esc(c.hoy) + '" style="display:none;max-width:170px;margin-top:6px"></div>' +
+          '<div class="pbar-wrap">' + miniAvance(a.avanceReal || 0, a.esperadoPct, a.atrasada) + '</div>' +
+          '<input type="number" name="avancePct" min="0" max="100" step="5" value="' + (a.avanceReal || 0) + '" aria-label="Nuevo avance">' +
+          '<button class="primary" data-rep>Guardar</button></div>';
+      };
       body.innerHTML =
         '<div class="card"><div class="page-head" style="margin-bottom:8px"><div><h3>' + (todas ? 'Avance de todo el equipo' : 'Mis actividades') +
           U.ayuda('Escribe el % real y pulsa Guardar (o Enter). Si va atrasada, te pediremos el motivo. Las más atrasadas aparecen primero.') + '</h3></div>' +
           (g ? '<button class="link" id="btnTodas">' + (todas ? 'Ver solo las mías' : 'Ver todo el equipo') + '</button>' : '') + '</div>' +
-        (lista.length ? lista.map(function (a) {
-          return '<div class="pend" data-id="' + esc(a.id) + '" data-actual="' + (a.avanceReal || 0) + '"><div><b>' + (a.esHito ? '◆ ' : '') + esc(a.nombre) + '</b>' +
-            '<div class="small muted">' + esc(a.codigoEdt) + (todas ? ' · ' + esc(a.responsable || 'sin responsable') : '') + ' · termina ' + f(a.lbFin || a.fechaFinPlan) +
-            (a.atrasada ? ' · <span style="color:var(--amarillo)">debería ir en ' + Math.round(a.esperadoPct * 100) + '%</span>' : '') +
-            ' · <a href="#" data-fecha>otra fecha</a></div>' +
-            '<input type="date" name="fecha" value="' + esc(c.hoy) + '" max="' + esc(c.hoy) + '" style="display:none;max-width:170px;margin-top:6px"></div>' +
-            '<div class="pbar-wrap">' + miniAvance(a.avanceReal || 0, a.esperadoPct, a.atrasada) + '</div>' +
-            '<input type="number" name="avancePct" min="0" max="100" step="5" value="' + (a.avanceReal || 0) + '" aria-label="Nuevo avance">' +
-            '<button class="primary" data-rep>Guardar</button></div>';
-        }).join('') : '<div class="empty"><h3>Nada para reportar hoy</h3><p>' + (g && !todas ? 'Puedes ver las actividades del equipo.' : 'No hay actividades en curso.') + '</p></div>') +
+        (lista.length ? lista.map(function (a) { return filaAvance(a, false); }).join('') :
+          '<div class="empty"><h3>Nada para reportar hoy</h3><p>' + (g && !todas ? 'Puedes ver las actividades del equipo.' : 'No hay actividades en curso.') + '</p></div>') +
         '</div>' +
-        (proximas.length ? '<details class="seccion"><summary>Próximas actividades<span class="muted">' + proximas.length + ' aún no empiezan</span></summary><div class="cuerpo">' +
-          proximas.map(function (a) {
-            return '<div class="small" style="padding:6px 0;border-bottom:1px solid #f1f5f9">' + esc(a.codigoEdt) + ' <b>' + esc(a.nombre) + '</b> · empieza ' + f(a.lbInicio || a.fechaInicioPlan) +
-              (todas ? ' · ' + esc(a.responsable || 'sin responsable') : '') + '</div>';
-          }).join('') + '</div></details>' : '') +
+        (proximas.length ? '<details class="seccion"' + (lista.length ? '' : ' open') + '><summary>Próximas actividades<span class="muted">' + proximas.length +
+          ' aún no empiezan · puedes adelantar las que no dependen de otra</span></summary><div class="cuerpo">' +
+          proximas.map(function (a) { return filaAvance(a, true); }).join('') + '</div></details>' : '') +
         '<details class="seccion"><summary>Historial de reportes<span class="muted">' + hist.length + ' registro(s)</span></summary><div class="cuerpo">' +
           (hist.length ? '<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Actividad</th><th>Avance</th><th>Comentario</th><th>Reportó</th></tr></thead><tbody>' +
             hist.slice(0, 60).map(function (h) {
