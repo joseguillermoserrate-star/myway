@@ -597,6 +597,14 @@ const ACCIONES_CONECTOR = {
       (dor === 'Lista' ? ' Ya puede asignarse a un sprint.' : ' Para entrar a un sprint necesita ' + (dor === 'Falta estimar' ? 'puntos' : 'criterios de aceptación') + '.') };
   },
 
+  crearSprint: function (q) {
+    const p = proyectoScrumConector_(q.proyecto);
+    requiereLiderOAdmin_(p, 'crear sprints');
+    const s = apiCrearSprint_({ proyectoId: p.id, nombre: q.nombre || '', objetivo: q.objetivo || '', fechaInicio: q.inicio || '', fechaFin: q.fin || '' });
+    return { mensaje: nombreSprint_(s) + ' creado en ' + p.nombre + ': del ' + fechaTxt_(s.fechaInicio) + ' al ' + fechaTxt_(s.fechaFin) + ' (planificado).' +
+      (s.objetivo ? ' Objetivo: ' + s.objetivo + '.' : '') + ' Ya puedes asignarle historias listas.' };
+  },
+
   asignarASprint: function (q) {
     const p = proyectoScrumConector_(q.proyecto);
     requiereLiderOAdmin_(p, 'asignar historias a sprints');

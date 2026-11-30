@@ -53,6 +53,10 @@ const HERRAMIENTAS = [
       justificacion: z.string().optional().describe('Obligatoria si se reestima una historia de un sprint en curso (al menos 10 caracteres).') }, ESCRITURA, 'editarHistoria'],
   ['aprobar_historia', 'Aprobar historia (borrador)', 'Aprueba una historia en borrador de un proyecto Scrum para que pase al backlog. Solo para el administrador o el líder del proyecto. Para ver los borradores usa ver_backlog con filtro "por_aprobar". Confirma con la persona antes de aprobar.',
     { proyecto, historia: z.string().min(1).describe('Código (PB-06), id (HU-0001) o parte del título.') }, ESCRITURA, 'aprobarHistoria'],
+  ['crear_sprint', 'Crear sprint', 'Crea un sprint nuevo (planificado) en un proyecto Scrum, a continuación del último. Solo para el administrador o el líder del proyecto. Sin fechas, empieza el día hábil siguiente al último sprint y dura lo configurado en el proyecto. Muestra los datos a la persona y confirma antes de crearlo.',
+    { proyecto, nombre: z.string().optional().describe('Por defecto "Sprint N".'), objetivo: z.string().optional().describe('Objetivo del sprint (Sprint Goal).'),
+      inicio: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Fecha de inicio (aaaa-mm-dd).'),
+      fin: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Fecha de fin (aaaa-mm-dd).') }, ESCRITURA, 'crearSprint'],
   ['asignar_a_sprint', 'Asignar historia a un sprint', 'Asigna una historia lista (aprobada, estimada y con criterios) a un sprint, o la devuelve al backlog con sprint "backlog". Solo para el administrador o el líder del proyecto. Si el sprint ya está en curso es un cambio de alcance y requiere justificación. Confirma con la persona antes de asignar.',
     { proyecto, historia: z.string().min(1).describe('Código (PB-06), id (HU-0001) o parte del título.'),
       sprint: z.string().min(1).describe('Número o nombre del sprint ("3", "Sprint 3"), "actual", "siguiente" o "backlog" para quitarla del sprint.'),
@@ -67,7 +71,7 @@ const HERRAMIENTAS = [
 const INSTRUCCIONES = 'Conector de MyWay, el sistema de seguimiento de proyectos de la empresa (Scrum y Tradicional). ' +
   'Responde en español. Para saber cómo va un proyecto usa resumen_proyecto. Antes de registrar, mover o crear algo, muestra a la persona lo que vas a hacer y pide su confirmación. ' +
   'Si la app responde que falta el motivo del desfase, pregúntaselo a la persona usando las opciones que devuelve. ' +
-  'editar_historia, aprobar_historia y asignar_a_sprint son solo para el administrador o el líder del proyecto (campo "lider" de listar_proyectos).';
+  'editar_historia, aprobar_historia, crear_sprint y asignar_a_sprint son solo para el administrador o el líder del proyecto (campo "lider" de listar_proyectos).';
 
 function crearServidorMcp(llamar) {
   const s = new McpServer({ name: 'myway', version: VERSION }, { instructions: INSTRUCCIONES });
