@@ -383,6 +383,60 @@ function resolverMotivo_(ref) {
 
 function listaMotivos_() { return Db.all('Motivos').filter(function (m) { return m.activo; }).map(function (m) { return m.motivo; }); }
 
+/**
+ * Editar, aprobar y asignar historias a sprints desde Claude es solo para el
+ * administrador y el líder del proyecto (el responsable: Product Owner en Scrum).
+ * Además se aplican los permisos normales de la app.
+ */
+function requiereLiderOAdmin_(p, que) {
+  if (Auth.isAdmin()) return;
+  if (p.responsableEmail && String(p.responsableEmail).toLowerCase() === Auth.email()) return;
+  throw new Error('Solo un administrador o el líder del proyecto (' + (nombreUsuario_(p.responsableEmail) || 'sin asignar') + ') puede ' + que + ' desde Claude.');
+}
+
+function proyectoScrumConector_(ref) {
+  const p = resolverProyecto_(ref);
+  if (p.tipo !== 'SCRUM') throw new Error(p.nombre + ' es un proyecto tradicional: no tiene historias ni sprints.');
+  return p;
+}
+
+/** Sprint por nombre, número ("3", "Sprint 3"), id, "actual" (en curso) o "siguiente" (el próximo planificado). */
+function resolverSprint_(p, ref) {
+  const r = normal_(ref);
+  const ss = sprintsProyecto_(p.id);
+  if (!ss.length) throw new Error(p.nombre + ' aún no tiene sprints.');
+  const opciones = function () { return ss.filter(function (s) { return s.estado !== 'Cerrado'; }).map(function (s) { return nombreSprint_(s) + ' (' + s.estado + ')'; }).join(', '); };
+  if (r === 'actual' || r === 'en curso' || r === 'activo') {
+    const a = sprintActivo_(p.id);
+    if (!a) throw new Error('No hay un sprint en curso. Sprints abiertos: ' + opciones() + '.');
+    return a;
+  }
+  if (r === 'siguiente' || r === 'proximo') {
+    const sig = ss.filter(function (s) { return s.estado === 'Planificado'; })[0];
+    if (!sig) throw new Error('No hay un sprint planificado siguiente.');
+    return sig;
+  }
+  const num = (r.match(/^(?:sprint\s*)?(\d+)$/) || [])[1];
+  const s = ss.filter(function (x) { return normal_(x.id) === r || normal_(nombreSprint_(x)) === r || (num && Number(x.numero) === Number(num)); })[0];
+  if (!s) throw new Error('No encontré el sprint "' + ref + '". Sprints abiertos: ' + opciones() + '.');
+  return s;
+}
+
+/** Miembro activo por correo o parte del nombre; "" o "nadie" quita el responsable. */
+function resolverMiembro_(p, ref) {
+  const r = normal_(ref);
+  if (!r || r === 'nadie' || r === 'ninguno') return '';
+  const ms = Db.where('Miembros', { proyectoId: p.id }).filter(function (m) { return m.activo; }).map(function (m) {
+    return { email: String(m.email).toLowerCase(), nombre: nombreUsuario_(m.email) || m.email };
+  });
+  const exacto = ms.filter(function (m) { return m.email === r || normal_(m.nombre) === r; })[0];
+  if (exacto) return exacto.email;
+  const varios = ms.filter(function (m) { return normal_(m.nombre).indexOf(r) >= 0 || m.email.indexOf(r) >= 0; });
+  if (varios.length === 1) return varios[0].email;
+  if (!varios.length) throw new Error('"' + ref + '" no es miembro de ' + p.nombre + '. Miembros: ' + ms.map(function (m) { return m.nombre; }).join(', ') + '.');
+  throw new Error('Varias personas coinciden con "' + ref + '": ' + varios.map(function (m) { return m.nombre + ' (' + m.email + ')'; }).join(', ') + '.');
+}
+
 const ACCIONES_CONECTOR = {
   quienSoy: function () {
     const u = Auth.user();
@@ -405,7 +459,7 @@ const ACCIONES_CONECTOR = {
 
   listarProyectos: function () {
     return apiListProyectos_({}).map(function (r) {
-      return { id: r.id, nombre: r.nombre, tipo: r.tipo === 'SCRUM' ? 'Scrum' : 'Tradicional', area: r.area, estado: r.estado, miRol: r.miRol,
+      return { id: r.id, nombre: r.nombre, tipo: r.tipo === 'SCRUM' ? 'Scrum' : 'Tradicional', area: r.area, estado: r.estado, miRol: r.miRol, lider: r.responsable,
         avanceReal: r.indicadores ? pctTxt_(r.indicadores.realPct) : 'sin línea base', avancePlan: r.indicadores ? pctTxt_(r.indicadores.planPct) : '',
         semaforo: r.indicadores ? r.indicadores.semaforo : '', fin: fechaTxt_(r.fechaFinPlan) };
     });
@@ -517,6 +571,48 @@ const ACCIONES_CONECTOR = {
     const r = apiSaveHistoria_({ proyectoId: p.id, titulo: q.titulo, como: q.como, quiero: q.quiero, para: q.para, criterios: q.criterios,
       puntos: q.puntos == null ? '' : q.puntos, prioridad: q.prioridad || 'Should', codigo: q.codigo || '' });
     return { mensaje: 'Historia creada en ' + p.nombre + (r.historia.aprobada ? '.' : ' como borrador: el Product Owner debe aprobarla.'), id: r.historia.id, advertencias: r.advertencias };
+  },
+
+  editarHistoria: function (q) {
+    const p = proyectoScrumConector_(q.proyecto);
+    requiereLiderOAdmin_(p, 'editar historias');
+    const h = resolverHistoria_(p, q.historia);
+    const cambios = {};
+    ['titulo', 'como', 'quiero', 'para', 'criterios', 'prioridad', 'codigo', 'puntos'].forEach(function (k) { if (q[k] != null) cambios[k] = q[k]; });
+    if (q.responsable != null) cambios.responsableEmail = resolverMiembro_(p, q.responsable);
+    if (!Object.keys(cambios).length) throw new Error('Indica qué cambiar: título, como, quiero, para, criterios, puntos, prioridad, código o responsable.');
+    const r = apiSaveHistoria_(Object.assign(cambios, { id: h.id, proyectoId: p.id, justificacion: q.justificacion || '' }));
+    const n = r.historia;
+    return { mensaje: '"' + n.titulo + '" (' + (n.codigo || n.id) + ') actualizada en ' + p.nombre + '. Preparación: ' + estadoDoR_(n) + '.', advertencias: r.advertencias };
+  },
+
+  aprobarHistoria: function (q) {
+    const p = proyectoScrumConector_(q.proyecto);
+    requiereLiderOAdmin_(p, 'aprobar historias');
+    const h = resolverHistoria_(p, q.historia);
+    if (h.aprobada) return { mensaje: '"' + h.titulo + '" ya estaba aprobada (preparación: ' + estadoDoR_(h) + ').' };
+    const n = apiAprobarHistoria_({ id: h.id });
+    const dor = estadoDoR_(n);
+    return { mensaje: '"' + n.titulo + '" aprobada. Preparación: ' + dor + '.' +
+      (dor === 'Lista' ? ' Ya puede asignarse a un sprint.' : ' Para entrar a un sprint necesita ' + (dor === 'Falta estimar' ? 'puntos' : 'criterios de aceptación') + '.') };
+  },
+
+  asignarASprint: function (q) {
+    const p = proyectoScrumConector_(q.proyecto);
+    requiereLiderOAdmin_(p, 'asignar historias a sprints');
+    const h = resolverHistoria_(p, q.historia);
+    const justif = q.justificacion || '';
+    if (['backlog', 'ninguno', 'quitar', 'sin sprint'].indexOf(normal_(q.sprint)) >= 0) {
+      if (!h.sprintId) return { mensaje: '"' + h.titulo + '" ya está en el backlog, sin sprint.' };
+      const s0 = Db.get('Sprints', h.sprintId);
+      apiQuitarHistoriaSprint_({ historiaId: h.id, justificacion: justif });
+      return { mensaje: '"' + h.titulo + '" salió de ' + nombreSprint_(s0) + ' y volvió al backlog' + (s0.estado === 'Activo' ? ' (registrado como cambio de alcance).' : '.') };
+    }
+    const s = resolverSprint_(p, q.sprint);
+    const r = apiAsignarHistoriaSprint_({ historiaId: h.id, sprintId: s.id, fechaFinPlan: q.fecha || '', justificacion: justif });
+    const fin = (r.historia || r).fechaFinPlan;
+    return { mensaje: '"' + h.titulo + '" asignada a ' + nombreSprint_(s) + (fin ? ', comprometida para el ' + fechaTxt_(fin) : '') + '.' +
+      (r.cambioAlcance ? ' El sprint ya estaba en curso: quedó registrado como cambio de alcance (~' + r.diasImpacto + ' día(s) de impacto).' : '') };
   },
 
   reportarAvance: function (q) {

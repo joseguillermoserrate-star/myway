@@ -99,6 +99,34 @@ function cliente(base) {
   assert(JSON.stringify(yo.result).includes(ADMIN), JSON.stringify(yo)); ok('MCP quién soy');
   const lps = await mcp({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: herr.result.tools.find(t => /proyectos/i.test(t.name)).name, arguments: {} } });
   assert(JSON.stringify(lps.result).includes('Proyecto Prueba')); ok('MCP lista proyectos');
+
+  // editar, aprobar y asignar a sprint: solo administrador o líder del proyecto
+  let rpc = 10;
+  const herramienta = (k, name, args) => fetch(base + '/mcp/' + k, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: ++rpc, method: 'tools/call', params: { name, arguments: args } }) }).then(x => x.json()).then(x => ({ error: !!x.result.isError, texto: x.result.content[0].text }));
+  assert((await c2.api('saveMiembro', { proyectoId: pid, email: 'dev@empresa.com', rolProyecto: 'Equipo' })).ok);
+  assert((await c2.api('generarSprints', { proyectoId: pid })).ok);
+  const dv = cliente(base); await dv.form('/ingresar', { email: 'dev@empresa.com', clave: 'ClaveDelDev#123' });
+  const llaveDev = (JSON.stringify((await dv.api('conectorCrearLlave', { nombre: 'dev' })).data).match(/spk_[0-9a-f]{64}/) || [])[0];
+  assert(llaveDev);
+  let t = await herramienta(llaveDev, 'crear_historia', { proyecto: pid, titulo: 'Exportar reporte de ventas' });
+  assert(!t.error && /borrador/.test(t.texto), t.texto); ok('MCP: miembro crea borrador');
+  t = await herramienta(llaveDev, 'aprobar_historia', { proyecto: pid, historia: 'Exportar reporte' });
+  assert(t.error && /administrador o el líder/.test(t.texto), t.texto); ok('MCP: miembro no puede aprobar');
+  t = await herramienta(llaveDev, 'editar_historia', { proyecto: pid, historia: 'Exportar reporte', puntos: 3 });
+  assert(t.error && /administrador o el líder/.test(t.texto), t.texto); ok('MCP: miembro no puede editar');
+  t = await herramienta(llave, 'aprobar_historia', { proyecto: pid, historia: 'Exportar reporte' });
+  assert(!t.error && /aprobada/.test(t.texto), t.texto); ok('MCP: líder aprueba historia');
+  t = await herramienta(llave, 'asignar_a_sprint', { proyecto: pid, historia: 'Exportar reporte', sprint: '1' });
+  assert(t.error && /no está lista/.test(t.texto), t.texto); ok('MCP: no asigna una historia sin estimar');
+  t = await herramienta(llave, 'editar_historia', { proyecto: pid, historia: 'Exportar reporte', puntos: 3, criterios: 'Descarga en Excel', responsable: 'Dev Uno' });
+  assert(!t.error && /Lista/.test(t.texto), t.texto); ok('MCP: líder edita historia');
+  t = await herramienta(llaveDev, 'asignar_a_sprint', { proyecto: pid, historia: 'Exportar reporte', sprint: '1' });
+  assert(t.error && /administrador o el líder/.test(t.texto), t.texto); ok('MCP: miembro no puede asignar a sprint');
+  t = await herramienta(llave, 'asignar_a_sprint', { proyecto: pid, historia: 'Exportar reporte', sprint: 'Sprint 1' });
+  assert(!t.error && /asignada a Sprint 1/.test(t.texto), t.texto); ok('MCP: líder asigna a sprint');
+  t = await herramienta(llave, 'asignar_a_sprint', { proyecto: pid, historia: 'Exportar reporte', sprint: 'backlog' });
+  assert(!t.error && /volvió al backlog/.test(t.texto), t.texto); ok('MCP: líder devuelve al backlog');
   assert.equal((await fetch(base + '/mcp/spk_' + '0'.repeat(64), { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: herr.result.tools[0].name, arguments: {} } }) }).then(x => x.json())).result.isError, true); ok('MCP rechaza llave falsa');
 
   // exportar
