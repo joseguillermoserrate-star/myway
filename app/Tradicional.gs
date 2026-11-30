@@ -239,6 +239,7 @@ function apiGetCronograma_(q) {
   const nombres = {};
   Db.where('Miembros', { proyectoId: id }).forEach(function (m) { nombres[m.email] = nombreUsuario_(m.email); });
 
+  const respetaPred = ajuste_('avance.respetarPredecesoras') !== false;
   const filas = acts.map(function (a) {
     const lb = lbDet[a.id];
     const ini = lb ? lb.fechaInicioPlan : a.fechaInicioPlan, fin = lb ? lb.fechaFinPlan : a.fechaFinPlan;
@@ -252,7 +253,8 @@ function apiGetCronograma_(q) {
       lbInicio: lb ? lb.fechaInicioPlan : '', lbFin: lb ? lb.fechaFinPlan : '',
       esperadoPct: Calc.round(esperado, 4),
       atrasada: a.estado !== 'Suspendida' && a.estado !== 'Finalizada' && esperado - real > 0.0001,
-      vencida: a.estado !== 'Suspendida' && real < 1 && fin && hoy > fin
+      vencida: a.estado !== 'Suspendida' && real < 1 && fin && hoy > fin,
+      bloqueadaPor: respetaPred && a.estado !== 'Suspendida' && a.estado !== 'Finalizada' ? textoPredecesoras_(predecesorasPendientes_(a, acts)) : ''
     });
   });
 
@@ -328,6 +330,11 @@ function apiSaveActividad_(q) {
   };
   if (datos.esHito) datos.fechaInicioPlan = datos.fechaFinPlan;
   validarActividad_(datos, p, q.id);
+  if (datos.predecesoras) {
+    const codigos = actividadesProyecto_(pid).filter(function (x) { return x.id !== q.id; }).map(function (x) { return String(x.codigoEdt); });
+    const faltan = datos.predecesoras.split(/[,;\s]+/).filter(function (x) { return x && codigos.indexOf(x) < 0; });
+    if (faltan.length) throw new Error('Predecesoras: no existe la actividad ' + faltan.join(', ') + ' en este proyecto (usa los códigos EDT, por ejemplo 1.2).');
+  }
   return Db.tx(function (tx) {
     if (q.id) {
       const a = Db.get('Actividades', q.id);
@@ -451,6 +458,23 @@ function numeroLocal_(v) {
   return Number(t);
 }
 
+/**
+ * Predecesoras (fin a inicio) que aún no terminan. Se indican por código EDT
+ * separados por coma ("1.2, 1.3"); las suspendidas no bloquean.
+ */
+function predecesorasPendientes_(a, acts) {
+  const codigos = String(a.predecesoras || '').split(/[,;\s]+/).map(function (x) { return x.trim(); }).filter(function (x) { return x && x !== a.codigoEdt; });
+  if (!codigos.length) return [];
+  const lista = acts || actividadesProyecto_(a.proyectoId);
+  return lista.filter(function (x) {
+    return codigos.indexOf(String(x.codigoEdt)) >= 0 && x.estado !== 'Suspendida' && (Number(x.avanceReal) || 0) < 100;
+  }).map(function (x) { return { codigoEdt: x.codigoEdt, nombre: x.nombre, avance: Number(x.avanceReal) || 0 }; });
+}
+
+function textoPredecesoras_(pend) {
+  return pend.map(function (x) { return x.codigoEdt + ' ' + x.nombre + ' (va ' + x.avance + '%)'; }).join(', ');
+}
+
 // ============================================================ reporte de avance
 function apiReportarAvance_(q) {
   const a = Db.get('Actividades', requerido_(q.actividadId, 'actividad'));
@@ -481,6 +505,11 @@ function apiReportarAvance_(q) {
     return { ok: true, avancePct: pct, estado: a.estado, duplicado: true };
   }
   if (pct < anterior && !txt_(q.comentario)) throw new Error('Para reducir el avance (de ' + anterior + '% a ' + pct + '%) escribe un comentario que lo explique.');
+  // Dependencias fin a inicio: no se avanza mientras una predecesora no termine (Ajustes → Parámetros)
+  if (pct > anterior && ajuste_('avance.respetarPredecesoras') !== false) {
+    const pend = predecesorasPendientes_(a);
+    if (pend.length) throw new Error('No se puede avanzar "' + a.codigoEdt + ' ' + a.nombre + '": depende de ' + textoPredecesoras_(pend) + ', que aún no termina.');
+  }
 
   // ¿Está atrasada respecto a su plan (línea base si existe)?
   const cal = calendarioProyecto_(p);

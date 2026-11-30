@@ -234,6 +234,8 @@
   tr.click { cursor: pointer; } tr.click:hover td { background: #f8fafc; }
   .pend { display: grid; grid-template-columns: minmax(0, 1fr) 150px 90px auto; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid #f1f5f9; }
   .pend:last-child { border-bottom: none; }
+  .pend.bloqueada { grid-template-columns: minmax(0, 1fr) 150px; opacity: .75; }
+  @media (max-width: 720px) { .pend.bloqueada { grid-template-columns: 1fr; } }
   @media (max-width: 720px) { .pend { grid-template-columns: 1fr 80px auto; } .pend .pbar-wrap { display: none; } }
 
   /* ---------- Gantt */
