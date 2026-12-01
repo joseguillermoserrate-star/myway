@@ -171,6 +171,16 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   const dashC = await api('getDashboardScrum', { proyectoId: pc.id });
   assert.equal(tabC.sprint.diasRestantes, dashC.sprintActual.diasRestantes, tabC.sprint.diasRestantes + ' vs ' + dashC.sprintActual.diasRestantes); ok('tablero y dashboard muestran los mismos días restantes');
 
+  // =========================================================== Eliminar proyecto (administrador)
+  const pe = await proyecto({ tipo: 'SCRUM', nombre: 'Para borrar', fechaInicio: dia(-1), fechaFinPlan: dia(30), duracionSprintDias: 5 });
+  await historia(pe.id, 'Una historia', 2);
+  await falla('eliminarProyecto', { proyectoId: pe.id, nombreConfirmado: 'otro nombre' }, /nombre exacto/); ok('para eliminar hay que escribir el nombre exacto del proyecto');
+  const del = await api('eliminarProyecto', { proyectoId: pe.id, nombreConfirmado: 'Para borrar' });
+  assert(del.eliminado.Historias === 1 && del.eliminado.Miembros >= 1, JSON.stringify(del.eliminado));
+  assert(!(await api('listProyectos', {})).some(x => x.id === pe.id));
+  assert.equal(ctx.entorno.ejecutar('', a => { a.Db._reset(); return a.Db.where('Historias', { proyectoId: pe.id }).length; }), 0); ok('el administrador elimina el proyecto con todo su historial');
+  await api('saveUsuario', { email: 'otro@empresa.com', nombre: 'Otro', rolGlobal: 'Usuario', activo: true });
+
   console.log('\nHistórico: ' + n + ' pruebas OK');
   s.close(); ctx.almacen.cerrar();
   process.exit(0);
