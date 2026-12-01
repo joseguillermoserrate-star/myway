@@ -3,14 +3,21 @@
 <head>
   <base target="_top">
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="icon" type="image/png" href="/img/icono-192.png" sizes="192x192"><link rel="apple-touch-icon" href="/img/icono-180.png"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#1f3a5f">
   <title><?= appNombre ?></title>
   <?!= include('Styles') ?>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 </head>
 <body>
+  <div id="splash" role="status" aria-label="Cargando MyWay">
+    <div class="splash-in"><svg class="cinta" viewBox="0 -60 1605 860" aria-hidden="true"><defs><linearGradient id="gCinta" gradientUnits="userSpaceOnUse" x1="60" y1="0" x2="1500" y2="0"><stop offset="0" stop-color="#1f6fb5"/><stop offset=".45" stop-color="#3fb5b5"/><stop offset=".72" stop-color="#fb8c2d"/><stop offset="1" stop-color="#f95f1f"/></linearGradient></defs>
+      <path class="traza" pathLength="1" d="M73 700 L205 190 Q223 130 263 190 L430 480 Q468 560 506 480 L600 190 Q633 130 673 190 L905 650 Q943 740 985 650 L1030 360 Q1063 270 1110 360 L1290 640 Q1323 710 1360 640 L1495 90"/>
+      <polygon class="punta" points="1531,-56 1583,90 1417,50"/></svg><div class="splash-t">MyWay</div><div class="splash-s">Cargando…</div></div>
+  </div>
   <div id="loading"></div>
   <div class="topbar">
-    <div class="brand" onclick="App.go('home')">▦ <span><?= appNombre ?></span></div>
+    <div class="brand" onclick="App.go('home')"><img src="/img/marca.png" width="56" height="28" alt="" class="marca"><span><?= appNombre ?></span></div>
     <div class="spacer"></div>
     <span class="user" id="tbUser"></span>
   </div>

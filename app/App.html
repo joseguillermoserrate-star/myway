@@ -228,12 +228,20 @@
     const t = S.vista === 'lista' ? 'lista:' + (S.params.tipo || '') : (S.vista === 'proyecto' || S.vista === 'proyectoForm') && S.ultimoTipo ? 'lista:' + S.ultimoTipo : S.vista;
     document.querySelectorAll('#side [data-nav]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-nav') === t); });
   }
+  const t0Splash = Date.now();
+  /** Quita la pantalla de carga (se muestra al menos un instante para que se vea la animación). */
+  function ocultarSplash() {
+    const sp = document.getElementById('splash');
+    if (!sp || sp.classList.contains('fuera')) return;
+    setTimeout(function () { sp.classList.add('fuera'); setTimeout(function () { sp.remove(); }, 500); }, Math.max(0, 1100 - (Date.now() - t0Splash)));
+  }
   function render() {
     const fn = VISTAS[S.vista] || VISTAS.home;
     if (S.vista === 'lista' && S.params.tipo) S.ultimoTipo = S.params.tipo;
     marcarMenu();
     $view.innerHTML = '<div class="skeleton"></div>';
-    Promise.resolve(fn(S.params)).catch(function (e) {
+    Promise.resolve(fn(S.params)).then(ocultarSplash).catch(function (e) {
+      ocultarSplash();
       $view.innerHTML = '<div class="card empty"><h3>No se pudo cargar</h3><p>' + esc(e.message) + '</p>' +
         '<button onclick="App.go(\'home\')">Volver al inicio</button></div>';
     });
@@ -1200,13 +1208,14 @@
   function iniciar() {
     api('bootstrap').then(function (b) {
       S.boot = b;
-      if (!b.registrado) return sinAcceso(b);
+      if (!b.registrado) { ocultarSplash(); return sinAcceso(b); }
       S.cat = b.catalogos;
       document.getElementById('tbUser').textContent = b.usuario.nombre + (b.esAdmin ? ' · Admin' : '');
       document.getElementById('tbAdmin').style.display = b.esAdmin ? '' : 'none';
       S.bootFresco = true;
       go('home');
     }).catch(function (e) {
+      ocultarSplash();
       $view.innerHTML = '<div class="card empty"><h3>No se pudo iniciar</h3><p>' + esc(e.message) + '</p></div>';
     });
   }

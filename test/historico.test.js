@@ -304,6 +304,13 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   const pagina = await (await web('/')).text();
   assert(pagina.includes('id="side"') && pagina.includes("App.go('lista',{tipo:'SCRUM'})") && pagina.includes('class="layout"')); ok('la página trae el menú lateral con Mi día, Scrum, Tradicional y Ajustes');
 
+  const cookieLg = cookie; cookie = '';
+  const lg = await web('/img/logo-completo.png'); assert(lg.status === 200 && lg.headers.get('content-type') === 'image/png'); ok('el logo es público (se ve en la pantalla de ingreso)');
+  assert.equal((await web('/img/../server.js')).status, 404); assert.equal((await web('/img/otro.png')).status, 404); ok('solo se sirven las imágenes de la lista');
+  assert.equal((await web('/favicon.ico')).status, 200); assert.equal((await (await web('/manifest.webmanifest')).json()).short_name, 'MyWay');
+  assert((await (await web('/ingresar')).text()).includes('/img/logo-completo.png')); cookie = cookieLg; ok('favicon, manifiesto y logo en el ingreso');
+  assert(pagina.includes('id="splash"') && pagina.includes('/img/marca.png')); ok('la app muestra la pantalla de carga y el logo en la barra');
+
   // ---- Foto de perfil
   const jpg = Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF, 0xE0]), Buffer.alloc(400, 1), Buffer.from([0xFF, 0xD9])]);
   const av = (u, o = {}) => web(u, Object.assign({ method: 'POST', headers: { 'X-MyWay': '1', 'Content-Type': 'application/octet-stream' } }, o));

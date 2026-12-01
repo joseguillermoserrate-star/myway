@@ -6,11 +6,12 @@ function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ 
 function marco(titulo, cuerpo) {
   return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(titulo)} · MyWay</title>
+<link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="icon" type="image/png" href="/img/icono-192.png" sizes="192x192"><link rel="apple-touch-icon" href="/img/icono-180.png"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#1f3a5f">
 <style>
   *{box-sizing:border-box} body{margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#f1f5f9;color:#1e293b;
   min-height:100vh;display:grid;place-items:center;padding:20px}
   .caja{width:100%;max-width:400px;background:#fff;border-radius:14px;box-shadow:0 10px 30px rgba(15,23,42,.08);padding:32px}
-  .marca{font-weight:800;font-size:26px;color:#1e3a5f;letter-spacing:-.5px} .sub{color:#64748b;font-size:14px;margin:2px 0 24px}
+  .logo{display:block;width:220px;height:auto;margin:0 auto 18px}
   label{display:block;font-size:13px;font-weight:600;margin:14px 0 6px;color:#334155}
   input{width:100%;padding:11px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:15px;font-family:inherit}
   input:focus{outline:2px solid #3b82f6;border-color:transparent}
@@ -24,7 +25,7 @@ function marco(titulo, cuerpo) {
   .av{width:72px;height:72px;border-radius:50%;background:#e8eef6;color:#1e3a5f;display:grid;place-items:center;font-weight:700;font-size:22px;overflow:hidden;flex:none;position:relative}
   .av img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
   .fila{display:flex;gap:8px}.fila button{margin:0;padding:8px 12px;font-size:13px;width:auto}.sec{background:#fff;color:#1e293b;border:1px solid #cbd5e1}
-</style></head><body><main class="caja"><div class="marca">MyWay</div><div class="sub">Seguimiento de proyectos</div>${cuerpo}</main></body></html>`;
+</style></head><body><main class="caja"><img class="logo" src="/img/logo-completo.png" width="220" height="185" alt="MyWay · Gestión de proyectos">${cuerpo}</main></body></html>`;
 }
 
 function ingresar({ error, email, google, aviso }) {

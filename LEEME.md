@@ -124,3 +124,8 @@ Revisión de la experiencia tras las funciones nuevas:
 - Menú lateral fijo: Mi día, Scrum, Tradicional, Lecciones, Claude y Ajustes (solo administradores). Marca dónde estás; en celular pasa a una franja horizontal.
 - La barra superior queda para tu nombre, foto, Excel (administradores), Mi cuenta y Salir.
 - La pantalla de inicio es «Mi día»: saludo, tus pendientes primero (o «Estás al día»), luego tus proyectos y el resumen por área.
+
+## Logo (v3.12.0)
+- El logo de MyWay aparece en la barra superior, en la pantalla de ingreso, como favicon, ícono para celular (se puede «instalar» en la pantalla de inicio) y en la pantalla de carga.
+- Pantalla de carga: la cinta del logo se dibuja de izquierda a derecha mientras se abre la app. Durante el uso, la barra fina de carga tiene los colores del logo.
+- Imágenes en `app/img/` (logo-completo, marca, íconos de 32/180/192/512 px). Son públicas a propósito, para que se vean antes de iniciar sesión; solo se sirven las de una lista fija.
