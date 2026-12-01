@@ -163,6 +163,8 @@ const HERRAMIENTAS = [
   ['cerrar_proyecto', 'Cerrar proyecto', 'Cierra el proyecto con su resultado y resumen; queda en solo lectura. Antes pregunta siempre a la persona si está segura; la app no lo cierra sin confirmar: true.',
     { proyecto, resultado: z.enum(['Completado', 'Completado parcialmente', 'Cancelado']), resumen: z.string().min(15), entregables_aceptados: z.boolean().optional(),
       aceptado_por: z.string().optional(), confirmar }, ELIMINA, 'cerrarProyecto'],
+  ['eliminar_proyecto', 'Eliminar proyecto', 'Elimina un proyecto con TODO su historial (solo administrador). No se puede deshacer; para ocultarlo basta archivarlo. Antes pregunta siempre a la persona si está segura, nombrando el proyecto; la app no borra nada sin confirmar: true.',
+    { proyecto, confirmar }, ELIMINA, 'eliminarProyecto'],
   ['reabrir_proyecto', 'Reabrir proyecto', 'Reabre un proyecto cerrado (solo administrador), con el motivo. Confirma antes.', { proyecto, motivo: z.string().min(10) }, ESCRITURA, 'reabrirProyecto'],
   // ---------------------------------------------------------- proyectos y equipo
   ['ver_proyecto', 'Ver configuración del proyecto', 'Datos y configuración del proyecto y su equipo (miembros, roles, dedicación).', { proyecto }, LECTURA, 'verProyecto'],

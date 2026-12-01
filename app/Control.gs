@@ -23,7 +23,8 @@ const ACCIONES_CONTROL = {
   saveLeccion: apiSaveLeccion_,
   getCierre: apiGetCierre_,
   cerrarProyecto: apiCerrarProyecto_,
-  reabrirProyecto: apiReabrirProyecto_
+  reabrirProyecto: apiReabrirProyecto_,
+  eliminarProyecto: apiEliminarProyecto_
 };
 
 // ============================================================ helpers
@@ -392,4 +393,30 @@ function apiReabrirProyecto_(q) {
     tx.insert('Lecciones', { proyectoId: p.id, tipo: 'A mejorar', descripcion: 'Proyecto reabierto: ' + txt_(q.motivo, 500), categoria: 'Reapertura', email: Auth.email() });
     return tx.update('Proyectos', p.id, { estado: 'Activo' });
   });
+}
+
+/**
+ * Elimina un proyecto con todo lo suyo (historias, sprints, actividades, línea base, daily,
+ * riesgos, costos, etc.). Solo el administrador. Para evitar errores se exige escribir el nombre
+ * exacto del proyecto (el conector pide además confirmar: true a la persona).
+ */
+function apiEliminarProyecto_(q) {
+  Auth.requireAdmin();
+  const p = Db.get('Proyectos', q.proyectoId);
+  if (!p) throw new Error('El proyecto no existe.');
+  if (String(q.nombreConfirmado || '').trim() !== String(p.nombre).trim()) {
+    throw new Error('Para eliminar el proyecto escribe su nombre exacto: "' + p.nombre + '".');
+  }
+  const resumen = {};
+  Db.tx(function (tx) {
+    Object.keys(SCHEMA).forEach(function (tabla) {
+      const d = SCHEMA[tabla];
+      if (tabla === 'Proyectos' || !d.cols.some(function (c) { return c[0] === 'proyectoId'; })) return;
+      Db.where(tabla, { proyectoId: p.id }).forEach(function (r) { tx.remove(tabla, r[d.key]); resumen[tabla] = (resumen[tabla] || 0) + 1; });
+    });
+    tx.remove('Proyectos', p.id);
+  });
+  Db._reset();
+  try { _ultimosSnapshots = null; } catch (e) { /* sin caché */ }
+  return { id: p.id, nombre: p.nombre, eliminado: resumen };
 }

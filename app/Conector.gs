@@ -519,6 +519,14 @@ Object.assign(ACCIONES_CONECTOR, {
     return { mensaje: p.nombre + ' cerrado como "' + q.resultado + '". Quedó en solo lectura.' };
   },
 
+  eliminarProyecto: function (q) {
+    const p = resolverProyecto_(q.proyecto);
+    const conf = pedirConfirmacion_(q, 'ELIMINAR por completo el proyecto ' + p.nombre + ' (' + p.id + ') con todo su historial', 'Se borran historias, sprints, actividades, línea base, daily, riesgos y costos; no se puede deshacer. Si solo quieres sacarlo de la vista, archívalo.');
+    if (conf) return conf;
+    const r = apiEliminarProyecto_({ proyectoId: p.id, nombreConfirmado: p.nombre });
+    return { mensaje: p.nombre + ' (' + p.id + ') eliminado con todo su historial.', registrosEliminados: r.eliminado };
+  },
+
   reabrirProyecto: function (q) {
     const p = resolverProyecto_(q.proyecto);
     apiReabrirProyecto_({ proyectoId: p.id, motivo: q.motivo });
