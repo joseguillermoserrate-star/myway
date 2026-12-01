@@ -13,13 +13,22 @@
     <div class="brand" onclick="App.go('home')">▦ <span><?= appNombre ?></span></div>
     <div class="spacer"></div>
     <span class="user" id="tbUser"></span>
-    <button class="link" onclick="App.go('conector')" title="Conecta tu Claude a tus proyectos">Claude</button>
-    <button class="link" onclick="App.go('lecciones')">Lecciones</button>
-    <button class="link" id="tbAdmin" style="display:none" onclick="App.go('admin')">Ajustes</button>
   </div>
-  <main id="view">
-    <div class="skeleton"></div>
-  </main>
+  <div class="layout">
+    <nav class="side" id="side" aria-label="Menú principal">
+      <button data-nav="home" onclick="App.go('home')"><i>⌂</i><span>Mi día</span></button>
+      <div class="side-tit">Proyectos</div>
+      <button data-nav="lista:SCRUM" onclick="App.go('lista',{tipo:'SCRUM'})"><i>⟳</i><span>Scrum</span></button>
+      <button data-nav="lista:TRADICIONAL" onclick="App.go('lista',{tipo:'TRADICIONAL'})"><i>▤</i><span>Tradicional</span></button>
+      <button data-nav="lecciones" onclick="App.go('lecciones')"><i>✎</i><span>Lecciones</span></button>
+      <div class="side-tit">Más</div>
+      <button data-nav="conector" onclick="App.go('conector')" title="Conecta tu Claude a tus proyectos"><i>✦</i><span>Claude</span></button>
+      <button data-nav="admin" id="tbAdmin" style="display:none" onclick="App.go('admin')"><i>⚙</i><span>Ajustes</span></button>
+    </nav>
+    <main id="view">
+      <div class="skeleton"></div>
+    </main>
+  </div>
   <div id="toasts"></div>
   <div id="modalRoot"></div>
   <script>window.APP_VERSION = '<?= appVersion ?>';</script>
