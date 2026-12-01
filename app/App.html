@@ -223,8 +223,15 @@
     } catch (e) { /* noop */ }
     render();
   }
+  /** Resalta en el menú lateral dónde está la persona. */
+  function marcarMenu() {
+    const t = S.vista === 'lista' ? 'lista:' + (S.params.tipo || '') : (S.vista === 'proyecto' || S.vista === 'proyectoForm') && S.ultimoTipo ? 'lista:' + S.ultimoTipo : S.vista;
+    document.querySelectorAll('#side [data-nav]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-nav') === t); });
+  }
   function render() {
     const fn = VISTAS[S.vista] || VISTAS.home;
+    if (S.vista === 'lista' && S.params.tipo) S.ultimoTipo = S.params.tipo;
+    marcarMenu();
     $view.innerHTML = '<div class="skeleton"></div>';
     Promise.resolve(fn(S.params)).catch(function (e) {
       $view.innerHTML = '<div class="card empty"><h3>No se pudo cargar</h3><p>' + esc(e.message) + '</p>' +
@@ -245,23 +252,26 @@
     return fuente.then(function (b) {
       S.boot = b; S.cat = b.catalogos;
       const r = b.resumen;
+      const hora = new Date().getHours(), nom = String((b.usuario && b.usuario.nombre) || '').split(' ')[0];
+      const fechaHoy = new Date().toLocaleDateString('es-BO', { weekday: 'long', day: 'numeric', month: 'long' });
       $view.innerHTML =
-        '<section class="hero"><h1>MyWay</h1><p style="margin:2px 0 0;font-weight:600;color:var(--primary-2)">Seguimiento de proyectos</p>' +
-        '<p class="muted">Elige el tipo de proyecto con el que quieres trabajar</p></section>' +
-        '<div class="modulos">' +
-          '<button class="modulo scrum" data-go="lista" data-p=\'{"tipo":"SCRUM"}\'>' +
+        '<section class="saludo"><h1>' + (hora < 12 ? 'Buenos días' : hora < 19 ? 'Buenas tardes' : 'Buenas noches') + (nom ? ', ' + esc(nom) : '') + '</h1>' +
+        '<p class="muted" style="margin:2px 0 0">' + esc(fechaHoy.charAt(0).toUpperCase() + fechaHoy.slice(1)) + ' · esto es lo que te toca hoy</p></section>' +
+        '<section id="pendientes"></section>' +
+        '<div class="seccion-tit">Tus proyectos</div>' +
+        '<div class="modulos" style="margin:0;max-width:none;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))">' +
+          '<button class="modulo scrum" style="min-height:0" data-go="lista" data-p=\'{"tipo":"SCRUM"}\'>' +
             '<div class="icono">⟳</div><h2>Scrum</h2>' +
-            '<div class="muted">Historias de usuario, product backlog, sprints, tablero Kanban y seguimiento diario.</div>' +
+            '<div class="muted">Historias, backlog, sprints, tablero y daily.</div>' +
             '<div class="cuenta"><b>' + r.SCRUM + '</b> proyecto' + (r.SCRUM === 1 ? '' : 's') + ' activo' + (r.SCRUM === 1 ? '' : 's') + '</div>' +
           '</button>' +
-          '<button class="modulo trad" data-go="lista" data-p=\'{"tipo":"TRADICIONAL"}\'>' +
+          '<button class="modulo trad" style="min-height:0" data-go="lista" data-p=\'{"tipo":"TRADICIONAL"}\'>' +
             '<div class="icono">▤</div><h2>Tradicional</h2>' +
-            '<div class="muted">Cronograma de actividades con fechas y pesos, reporte de avance y curva S.</div>' +
+            '<div class="muted">Cronograma, reporte de avance y curva S.</div>' +
             '<div class="cuenta"><b>' + r.TRADICIONAL + '</b> proyecto' + (r.TRADICIONAL === 1 ? '' : 's') + ' activo' + (r.TRADICIONAL === 1 ? '' : 's') + '</div>' +
           '</button>' +
         '</div>' +
-        '<section id="pendientes" style="max-width:860px;margin:24px auto 0"></section>' +
-        '<section id="resumen" style="margin-top:36px"><div class="skeleton"></div></section>' +
+        '<section id="resumen" style="margin-top:28px"><div class="skeleton"></div></section>' +
         '<p class="muted small" style="text-align:center;margin-top:28px">Versión ' + esc(b.app.version) + '</p>';
       renderPendientes();
       return renderResumen();
@@ -396,8 +406,8 @@
         }).join('') + sc.borradores.map(function (b) {
           return '<div class="pend"><div><b>' + b.cantidad + ' historia(s) por aprobar</b> · ' + esc(b.proyecto) + '<div class="small muted">Propuestas del equipo en el backlog</div></div><div></div><div></div>' + irA(b.proyectoId, 'backlog', 'Revisar') + '</div>';
         }).join('');
-      if (!p.actividades.length && !p.aprobaciones.length && !p.incidencias.length && !p.riesgos.length && !filaScrum) { box.innerHTML = ''; return; }
-      box.innerHTML = '<div class="card"><h3 style="margin-bottom:6px">Lo que te toca hoy</h3>' + filaScrum +
+      if (!p.actividades.length && !p.aprobaciones.length && !p.incidencias.length && !p.riesgos.length && !filaScrum) { box.innerHTML = '<div class="card alDia"><i>✓</i><div><b>Estás al día</b><div class="small muted">No tienes pendientes por ahora.</div></div></div>'; return; }
+      box.innerHTML = '<div class="card"><h3 style="margin-bottom:6px">Pendientes</h3>' + filaScrum +
         p.aprobaciones.map(function (a) {
           return '<div class="pend"><div><b>Aprobar cambio</b> · ' + esc(a.proyecto) + '<div class="small muted">Fecha fin ' + (a.diasImpacto > 0 ? '+' : '') + a.diasImpacto +
             ' días hábiles · solicitó ' + esc(a.solicitante) + '</div></div><div></div><div></div>' +
@@ -735,6 +745,7 @@
   VISTAS.proyecto = function (p) {
     return api('getProyecto', { id: p.id }).then(function (d) {
       S.ultimoDetalle = d;
+      S.ultimoTipo = d.proyecto.tipo; marcarMenu();
       const pr = d.proyecto, tipo = pr.tipo, tab = p.tab === 'resumen' ? 'dashboard' : (p.tab || 'dashboard');
       const todas = tabsDe(pr);
       const tabs = todas.filter(function (t) { return t[0] !== 'config' || d.permisos.gestionar; });

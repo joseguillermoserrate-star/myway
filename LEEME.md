@@ -119,3 +119,8 @@ Revisión de la experiencia tras las funciones nuevas:
 - Barra superior clara, tarjetas más redondeadas y avatar con iniciales junto a «Mi cuenta».
 - Foto de perfil en «Mi cuenta»: JPG, PNG o WebP. El navegador la recorta en cuadrado a 256 px y la envía como JPG (esto elimina datos ocultos de la imagen). El servidor solo acepta JPG válido de hasta 300 KB, máximo 10 cambios por hora, la guarda con nombre derivado del correo en `/data/avatares` y la sirve sin ejecutarse, solo a personas con sesión iniciada.
 - Incluye `/data/avatares` en las copias del volumen junto con `/data/adjuntos`.
+
+## «Mi día» y menú lateral (v3.11.0)
+- Menú lateral fijo: Mi día, Scrum, Tradicional, Lecciones, Claude y Ajustes (solo administradores). Marca dónde estás; en celular pasa a una franja horizontal.
+- La barra superior queda para tu nombre, foto, Excel (administradores), Mi cuenta y Salir.
+- La pantalla de inicio es «Mi día»: saludo, tus pendientes primero (o «Estás al día»), luego tus proyectos y el resumen por área.

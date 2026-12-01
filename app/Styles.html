@@ -41,7 +41,21 @@
     place-items: center; font-weight: 700; font-size: 12px; overflow: hidden; text-decoration: none; flex: none; border: 1px solid var(--border); }
   .av img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
-  main { max-width: 1200px; margin: 0 auto; padding: 24px; }
+  .layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); align-items: start; max-width: 1480px; margin: 0 auto; }
+  .side { position: sticky; top: 53px; align-self: start; padding: 20px 12px; display: flex; flex-direction: column; gap: 2px; min-height: calc(100vh - 53px); }
+  .side button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: none; background: none; padding: 9px 12px;
+    border-radius: 10px; color: var(--text); font-size: 14px; }
+  .side button i { font-style: normal; width: 20px; text-align: center; color: var(--muted); }
+  .side button:hover { background: var(--primary-soft); }
+  .side button.on { background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+  .side button.on i { color: var(--primary); }
+  .side-tit { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 16px 12px 4px; }
+  .saludo { margin-bottom: 18px; }
+  .saludo h1 { font-size: 24px; }
+  .seccion-tit { font-size: 15px; font-weight: 600; margin: 28px 0 12px; }
+  .alDia { display: flex; align-items: center; gap: 12px; padding: 18px; }
+  .alDia b { font-size: 15px; } .alDia i { font-style: normal; width: 36px; height: 36px; border-radius: 50%; background: #dcfce7; color: var(--verde); display: grid; place-items: center; font-size: 18px; }
+  main { max-width: 1200px; margin: 0 auto; padding: 24px; min-width: 0; }
   .crumbs { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; margin-bottom: 12px; }
   .crumbs a { cursor: pointer; text-decoration: none; }
   .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
@@ -259,6 +273,12 @@
   .g-susp { opacity: .45; }
   .g-hoy { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed #64748b; pointer-events: none; }
 
+  @media (max-width: 900px) {
+    .layout { display: block; }
+    .side { position: static; min-height: 0; flex-direction: row; overflow-x: auto; padding: 8px 12px; gap: 6px; border-bottom: 1px solid var(--border); background: var(--surface); }
+    .side button { width: auto; white-space: nowrap; padding: 7px 12px; }
+    .side-tit { display: none; }
+  }
   @media (max-width: 720px) {
     .area-head { grid-template-columns: 1fr; }
     main { padding: 16px; }
