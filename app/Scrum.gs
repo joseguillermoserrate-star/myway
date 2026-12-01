@@ -331,6 +331,7 @@ function apiDeleteHistoria_(q) {
   if (Db.where('LineaBaseDetalle', { itemId: h.id }).length) throw new Error('La historia forma parte de una línea base y no se puede eliminar.');
   return Db.tx(function (tx) {
     Db.where('Tareas', { historiaId: h.id }).forEach(function (t) { tx.remove('Tareas', t.id); });
+    Db.where('Adjuntos', { itemId: h.id }).forEach(function (x) { tx.remove('Adjuntos', x.id); });
     tx.remove('Historias', h.id);
     return true;
   });

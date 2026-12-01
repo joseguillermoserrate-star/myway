@@ -90,3 +90,12 @@ Los correos opcionales (recordatorio de daily pendiente, aviso al Scrum Master d
 
 ## Eliminar un proyecto (administrador)
 En **Configuración del proyecto → Eliminar proyecto…** el administrador puede borrar un proyecto con todo su historial (historias, sprints, actividades, línea base, daily, riesgos, costos). Hay que escribir el nombre exacto del proyecto para confirmar y no se puede deshacer. Desde Claude existe `eliminar_proyecto`, que pide `confirmar: true` después de que la persona lo confirme. Si solo se quiere ocultar, basta archivarlo.
+
+## Pendientes por actividad, varias personas y respaldos (v3.9.0)
+
+- **Proyectos tradicionales — lista de pendientes.** Al abrir una actividad del cronograma (clic en la fila) aparece su lista de pendientes con barra de avance, casillas, responsable por pendiente y «ocultar los marcados». Si la actividad tiene pendientes, **no puede reportarse al 100% hasta que todos estén cumplidos**; sin lista, todo funciona como antes.
+- **Varias personas por actividad.** Además del responsable, se eligen personas de apoyo (hasta 10). Todas ven la actividad en «Mis actividades», reciben el pendiente en «Mis pendientes» y pueden reportar avance y marcar pendientes.
+- **Respaldos en ambos tipos de proyecto.** En cada actividad (Tradicional) y en cada historia (Scrum) hay una sección «Respaldos y documentos»: se pega un **enlace** (Drive, SharePoint, etc.) o se **sube un archivo** (pdf, Office, imágenes, csv, zip… hasta `MAX_ADJUNTO_MB`, 25 por defecto). Quien sube o quien gestiona el plan puede quitarlo; los proyectos cerrados solo se consultan.
+- **Dónde quedan los archivos:** `/data/adjuntos` (mismo volumen que la base). **Inclúyelo en el respaldo externo del volumen**: los respaldos diarios de `/data/respaldos` solo copian la base. Los archivos sin registro (por ejemplo de un proyecto eliminado) se borran solos cada madrugada.
+- **Seguridad:** extensiones permitidas por lista, firma del archivo verificada, descarga solo con sesión y permiso sobre el proyecto, siempre como adjunto (`nosniff`, sin ejecutarse en el navegador).
+- **Claude (conector):** `gestionar_actividad` acepta `co_responsables`; nuevas herramientas `gestionar_pendiente_actividad` y `agregar_respaldo` (enlaces).

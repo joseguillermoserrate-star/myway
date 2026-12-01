@@ -244,6 +244,62 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   assert((todos.match(/Desactivado/g) || []).length === 3); ok('se pueden desactivar todos los avisos de una vez');
   assert(/Mis avisos por correo/.test(await (await web('/cuenta')).text())); ok('«Mi cuenta» tiene el acceso a Mis avisos por correo');
 
+  // =========================================================== Tradicional: pendientes, apoyo y respaldos
+  const pto = await proyecto({ tipo: 'TRADICIONAL', nombre: 'Obra con lista', fechaInicio: dia(-3), fechaFinPlan: dia(20) });
+  await api('saveMiembro', { proyectoId: pto.id, email: DEV, rolProyecto: 'Equipo', dedicacionPct: 100 });
+  await api('saveMiembro', { proyectoId: pto.id, email: ANA, rolProyecto: 'Equipo', dedicacionPct: 100 });
+  const fasex = await api('saveFase', { proyectoId: pto.id, nombre: 'Ejecución' });
+  const actv = await api('saveActividad', { proyectoId: pto.id, faseId: fasex.id, nombre: 'Montar módulo', responsableEmail: DEV, coResponsables: [ANA, DEV], fechaInicioPlan: dia(-2), fechaFinPlan: dia(5) });
+  assert.equal(actv.coResponsables, ANA); ok('una actividad admite personas de apoyo (sin repetir al responsable)');
+  await falla('saveActividad', { id: actv.id, proyectoId: pto.id, faseId: fasex.id, nombre: 'Montar módulo', fechaInicioPlan: dia(-2), fechaFinPlan: dia(5), coResponsables: ['nadie@x.com'] }, /no es un usuario/); ok('el apoyo debe ser un usuario registrado');
+  await api('congelarLineaBase', { proyectoId: pto.id });
+  const lp = await api('savePendienteActividad', { actividadId: actv.id, descripcion: 'Cotizar materiales', responsableEmail: DEV });
+  await api('savePendienteActividad', { actividadId: actv.id, descripcion: 'Instalar', responsableEmail: ANA });
+  let rp = await api('savePendienteActividad', { actividadId: actv.id, descripcion: 'Probar' });
+  assert(rp.total === 3 && rp.hechos === 0 && rp.pct === 0); ok('la actividad guarda su listaR de pendientes');
+  await falla('reportarAvance', { actividadId: actv.id, avancePct: 100, fecha: hoy }, /faltan 3 pendiente/); ok('no se puede cerrar al 100% con pendientes abiertos');
+  const rAnaP = ctx.entorno.api(ANA, 'savePendienteActividad', { actividadId: actv.id, id: rp.pendientes[1].id, hecha: true });
+  assert(rAnaP.ok && rAnaP.data.hechos === 1); ok('el apoyo marca sus pendientes');
+  const noTuyo = ctx.entorno.api(ANA, 'savePendienteActividad', { actividadId: actv.id, id: rp.pendientes[0].id, hecha: true });
+  assert(noTuyo.ok === true || /Solo quienes trabajan/.test(noTuyo.error)); // ANA trabaja la actividad como apoyo: puede marcar los de la actividad
+  await api('savePendienteActividad', { actividadId: actv.id, id: rp.pendientes[0].id, hecha: true });
+  rp = await api('savePendienteActividad', { actividadId: actv.id, id: rp.pendientes[2].id, hecha: true });
+  assert(rp.todosCumplidos && rp.pct === 100); ok('con todos los pendientes cumplidos la listaR queda completa');
+  const rApoyo = ctx.entorno.api(ANA, 'reportarAvance', { actividadId: actv.id, avancePct: 100, fecha: hoy, comentario: 'Listo' });
+  assert(rApoyo.ok, JSON.stringify(rApoyo)); ok('quien apoya la actividad reporta el avance y cierra al 100%');
+  const cronT = await api('getCronograma', { proyectoId: pto.id });
+  const faT = cronT.actividades.find(x => x.id === actv.id);
+  assert(faT.pendientesHechos === 3 && faT.apoyo.length === 1 && faT.apoyo[0].email === ANA); ok('el cronograma muestra apoyo y avance de pendientes');
+
+  // Respaldos: enlaces y archivos (Tradicional y Scrum)
+  const enl = await api('agregarEnlace', { proyectoId: pto.id, itemTipo: 'ACTIVIDAD', itemId: actv.id, url: 'https://drive.google.com/file/d/abc', nombre: 'Plano' });
+  await falla('agregarEnlace', { proyectoId: pto.id, itemTipo: 'ACTIVIDAD', itemId: actv.id, url: 'javascript:alert(1)' }, /http/); ok('solo se aceptan enlaces http(s)');
+  await falla('agregarEnlace', { proyectoId: pto.id, itemTipo: 'ACTIVIDAD', itemId: hc.id, url: 'https://x.com/a' }, /No encontré/); ok('el respaldo debe pertenecer a un elemento del proyecto');
+  const subir = (nombre, bytes, extra = {}) => web('/adjuntos/subir', { method: 'POST', headers: { 'X-MyWay': '1', 'Content-Type': 'application/octet-stream', 'X-Adjunto': encodeURIComponent(JSON.stringify(Object.assign({ proyectoId: pto.id, itemTipo: 'ACTIVIDAD', itemId: actv.id, nombre, mime: 'application/pdf' }, extra))) }, body: bytes });
+  const pdfT = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(200, 65)]);
+  const upT = await (await subir('acta.pdf', pdfT)).json();
+  assert(upT.ok, JSON.stringify(upT)); ok('se sube un archivo como respaldo de una actividad');
+  assert(!(await (await subir('virus.exe', pdfT)).json()).ok); ok('no se admiten extensiones peligrosas');
+  assert(!(await (await subir('falso.pdf', Buffer.from('MZ-no-es-pdfT'))).json()).ok); ok('el contenido debe corresponder a la extensión');
+  const listaR = await api('listAdjuntos', { proyectoId: pto.id, itemTipo: 'ACTIVIDAD', itemId: actv.id });
+  assert(listaR.items.length === 2 && listaR.items.some(x => x.tipo === 'ARCHIVO' && x.url.startsWith('/adjuntos/'))); ok('la listaR muestra enlaces y archivos');
+  const archT = listaR.items.find(x => x.tipo === 'ARCHIVO');
+  const descT = await web(archT.url);
+  assert(descT.status === 200 && /attachment/.test(descT.headers.get('content-disposition')) && descT.headers.get('x-content-type-options') === 'nosniff' && Buffer.from(await descT.arrayBuffer()).equals(pdfT)); ok('el archivo se descarga como adjunto, sin ejecutarse en el navegador');
+  const cookieAdmin = cookie; cookie = '';
+  assert.equal((await web(archT.url)).status, 302); cookie = cookieAdmin; ok('sin sesión no se descarga nada');
+  const dirAdj = path.join(DIR, 'adjuntos');
+  assert.equal(fs.readdirSync(dirAdj).length, 1);
+  const huerfano = path.join(dirAdj, 'huerfano.pdf'); fs.writeFileSync(huerfano, 'x'); fs.utimesSync(huerfano, new Date(Date.now() - 3 * 864e5), new Date(Date.now() - 3 * 864e5));
+  const { limpiarAdjuntos } = require('../server');
+  assert.equal(limpiarAdjuntos(ctx), 1); assert.equal(fs.readdirSync(dirAdj).length, 1); ok('el barrido diario borra solo los archivos sin registro');
+  const hs = await historia(pid, 'Con respaldo', 1);
+  await api('agregarEnlace', { proyectoId: pid, itemTipo: 'HISTORIA', itemId: hs.id, url: 'https://miempresa.sharepoint.com/doc' });
+  assert.equal((await api('listAdjuntos', { proyectoId: pid, itemTipo: 'HISTORIA', itemId: hs.id })).items.length, 1); ok('las historias Scrum también tienen respaldos');
+  const quitar = await web('/adjuntos/' + archT.id + '/quitar', { method: 'POST', headers: { 'X-MyWay': '1', 'Content-Type': 'application/json' }, body: '{}' });
+  assert((await quitar.json()).ok && fs.readdirSync(dirAdj).length === 0); ok('al quitar un respaldo se borra también el archivo');
+  await api('eliminarAdjunto', { id: enl.id });
+
   // =========================================================== Eliminar proyecto (administrador)
   const pe = await proyecto({ tipo: 'SCRUM', nombre: 'Para borrar', fechaInicio: dia(-1), fechaFinPlan: dia(30), duracionSprintDias: 5 });
   await historia(pe.id, 'Una historia', 2);

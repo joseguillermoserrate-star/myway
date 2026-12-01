@@ -11,7 +11,7 @@
 
 const APP = {
   NOMBRE: 'MyWay',
-  VERSION: '3.8.0',
+  VERSION: '3.9.0',
   TZ: 'America/La_Paz',
   PROP_SPREADSHEET_ID: 'SPREADSHEET_ID',
   CACHE_SEG: 300, // 5 min para catálogos
@@ -308,7 +308,23 @@ const SCHEMA = {
       ['predecesoras', 'string'], ['avanceReal', 'number'], ['fechaInicioReal', 'date'],
       ['fechaFinReal', 'date'], ['estado', 'string'], ['origen', 'string'],
       ['orden', 'number'], ['creado', 'datetime'], ['actualizado', 'datetime'],
-      ['presupuesto', 'number']
+      ['presupuesto', 'number'], ['coResponsables', 'string']
+    ]
+  },
+  PendientesActividad: {
+    key: 'id', prefix: 'PEN',
+    cols: [
+      ['id', 'string'], ['actividadId', 'string'], ['proyectoId', 'string'], ['descripcion', 'string'],
+      ['responsableEmail', 'string'], ['hecha', 'bool'], ['fechaHecha', 'date'], ['orden', 'number'],
+      ['creado', 'datetime'], ['actualizado', 'datetime']
+    ]
+  },
+  Adjuntos: {
+    key: 'id', prefix: 'ADJ',
+    cols: [
+      ['id', 'string'], ['proyectoId', 'string'], ['itemTipo', 'string'], ['itemId', 'string'],
+      ['tipo', 'string'], ['nombre', 'string'], ['url', 'string'], ['archivo', 'string'],
+      ['mime', 'string'], ['tamano', 'number'], ['nota', 'string'], ['email', 'string'], ['creado', 'datetime']
     ]
   },
   AvanceActividades: {

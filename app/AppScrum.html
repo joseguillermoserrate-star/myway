@@ -237,6 +237,7 @@
         '<div class="small muted" style="margin-bottom:8px">' + esc(full.codigo || full.id) + ' · ' + esc(full.estado) + ' · ' + (full.puntos === '' ? 'sin estimar' : full.puntos + ' pts') +
           (full.responsable ? ' · ' + esc(full.responsable) : '') + '</div>' +
         historiaTexto(full) + tareasHtml(full, h.puedeMover) + actividadHtml(full) +
+        '<h4 style="margin:14px 0 6px">Respaldos y documentos</h4><div id="hResp"></div>' +
         (h.estado === 'Ejecutado' && (t.permisos.aceptar || h.aceptada || t.exigeAceptacion) ? '<div style="margin-top:12px" class="small">' +
           (h.aceptada ? '<span style="color:var(--verde);font-weight:600">✔ Aceptada por el Product Owner</span>' : '<span class="muted">' + (t.exigeAceptacion ? 'Falta la aceptación del Product Owner para que cuente en la velocidad.' : 'Aún no la acepta el Product Owner.') + '</span>') +
           (t.permisos.aceptar && t.sprint.estado === 'Activo' ? ' <button class="small" id="btnAceptar">' + (h.aceptada ? 'Quitar aceptación' : 'Aceptar historia') + '</button>' : '') + '</div>' : '') +
@@ -244,6 +245,7 @@
           return '<button data-mv="' + esc(e) + '"' + (e === 'Ejecutado' ? ' class="primary"' : '') + '>' + esc(e) + '</button>';
         }).join('') + '</div>' + (t.cargaHistorica || t.diasRetroactivos ? campoFecha(t.cargaHistorica ? 'Fecha real del movimiento (carga histórica)' : '¿Fue otro día? Fecha real (hasta ' + t.diasRetroactivos + ' día(s) hábil(es) atrás)', t.cargaHistorica ? (t.sprint.inicioEfectivo || t.sprint.fechaInicio) : '') : '') + '</div>' : ''),
         { extra: b.permisos.editar ? [{ texto: 'Editar historia', onClick: function (mm, cerrar) { cerrar(); modalHistoria(pid, b, full, 'tablero'); } }] : [] });
+      U.respaldos(m.querySelector('#hResp'), { proyectoId: pid, itemTipo: 'HISTORIA', itemId: full.id });
       m.querySelectorAll('[data-mv]').forEach(function (btn) {
         btn.onclick = function () {
           const fi = m.querySelector('input[name="fecha"]');
@@ -437,6 +439,12 @@
     const pts = m.querySelector('[name=puntos]'), aviso = m.querySelector('#avisoPts');
     const revisar = function () { aviso.textContent = Number(pts.value) > max ? 'Es grande: considera dividirla en historias de hasta ' + max + ' puntos.' : ''; };
     pts.onchange = revisar; revisar();
+    if (h) {
+      const dest = m.querySelector('.body'), caja = document.createElement('div');
+      caja.innerHTML = '<h4 style="margin:14px 0 6px">Respaldos y documentos</h4><div id="hResp2"></div>';
+      dest.appendChild(caja);
+      U.respaldos(caja.querySelector('#hResp2'), { proyectoId: pid, itemTipo: 'HISTORIA', itemId: h.id });
+    }
     if (h) enlazarTareas(m, h, function () { m.remove(); A.api('getBacklog', { proyectoId: pid }).then(function (nb) { modalHistoria(pid, nb, nb.historias.filter(function (x) { return x.id === h.id; })[0], volver); }); });
   }
 

@@ -326,6 +326,7 @@ Object.assign(ACCIONES_CONECTOR, {
       pesoManual: q.peso === undefined ? undefined : q.peso, esHito: siNo_(q.hito), predecesoras: q.predecesoras,
       presupuesto: q.presupuesto, responsableEmail: q.responsable != null ? (normal_(q.responsable) === 'nadie' ? '' : resolverUsuario_(q.responsable)) : undefined
     };
+    if (q.co_responsables != null) cambios.coResponsables = (q.co_responsables || []).map(function (x) { return resolverMiembro_(p, x); }).filter(function (x) { return x; });
     if (q.fase) cambios.faseId = resolverFase_(p, q.fase).id;
     if (q.accion === 'crear') {
       if (!cambios.faseId) throw new Error('Indica la fase de la actividad.');
@@ -340,12 +341,45 @@ Object.assign(ACCIONES_CONECTOR, {
       return { mensaje: r.suspendida ? r.mensaje : 'Actividad "' + a.nombre + '" eliminada.' };
     }
     const base = { id: a.id, proyectoId: p.id, faseId: a.faseId, nombre: a.nombre, responsableEmail: a.responsableEmail, fechaInicioPlan: a.fechaInicioPlan,
-      fechaFinPlan: a.fechaFinPlan, pesoManual: a.pesoManual, esHito: a.esHito, predecesoras: a.predecesoras, presupuesto: a.presupuesto };
+      fechaFinPlan: a.fechaFinPlan, pesoManual: a.pesoManual, esHito: a.esHito, predecesoras: a.predecesoras, presupuesto: a.presupuesto, coResponsables: a.coResponsables };
     const datos = combinar_(base, cambios);
     if (q.accion === 'suspender') datos.suspendida = true;
     if (q.accion === 'reactivar') datos.suspendida = false;
     const r = apiSaveActividad_(datos);
     return { mensaje: 'Actividad ' + r.codigoEdt + ' "' + r.nombre + '" ' + (q.accion === 'suspender' ? 'suspendida.' : q.accion === 'reactivar' ? 'reactivada.' : 'actualizada.') };
+  },
+
+  gestionarPendienteActividad: function (q) {
+    const p = proyectoTradConector_(q.proyecto);
+    const a = resolverActividad_(p, q.actividad);
+    const resp = q.responsable != null ? (q.responsable === '' ? '' : resolverMiembro_(p, q.responsable)) : undefined;
+    if (q.accion === 'crear') {
+      const r = apiSavePendiente_({ actividadId: a.id, descripcion: q.descripcion, responsableEmail: resp });
+      return { mensaje: 'Pendiente agregado a ' + a.codigoEdt + ' (' + r.hechos + ' de ' + r.total + ' cumplidos).' };
+    }
+    const lista = pendientesDe_(a.id);
+    const ref = String(q.pendiente || '').trim();
+    const x = /^\d+$/.test(ref) && lista[Number(ref) - 1] ? lista[Number(ref) - 1] : buscar_(lista, ref, function (y) { return y.descripcion; }, 'el pendiente');
+    if (q.accion === 'eliminar') {
+      const c = pedirConfirmacion_(q, 'quitar el pendiente "' + x.descripcion + '" de ' + a.codigoEdt);
+      if (c) return c;
+      apiDeletePendiente_({ actividadId: a.id, id: x.id });
+      return { mensaje: 'Pendiente "' + x.descripcion + '" eliminado.' };
+    }
+    const datos = { actividadId: a.id, id: x.id, responsableEmail: resp };
+    if (q.descripcion) datos.descripcion = q.descripcion;
+    if (q.accion === 'completar') datos.hecha = true;
+    if (q.accion === 'reabrir') datos.hecha = false;
+    const r = apiSavePendiente_(datos);
+    return { mensaje: 'Pendiente "' + x.descripcion + '": ' + r.hechos + ' de ' + r.total + ' cumplidos' + (r.todosCumplidos ? ' — ya se puede reportar el 100%.' : '.') };
+  },
+
+  agregarRespaldo: function (q) {
+    const p = resolverProyecto_(q.proyecto);
+    const esAct = p.tipo === 'TRADICIONAL';
+    const item = esAct ? resolverActividad_(p, q.elemento) : resolverHistoria_(p, q.elemento);
+    apiAgregarEnlace_({ proyectoId: p.id, itemTipo: esAct ? 'ACTIVIDAD' : 'HISTORIA', itemId: item.id, url: q.url, nombre: q.nombre, nota: q.nota });
+    return { mensaje: 'Respaldo agregado a "' + (item.nombre || item.titulo) + '".' };
   },
 
   importarActividades: function (q) {

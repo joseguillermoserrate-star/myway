@@ -60,10 +60,12 @@
               '<td><b>' + esc(fa.codigoEdt) + '</b></td><td colspan="' + (nCols - 1) + '"><b>' + esc(fa.nombre) + '</b> <span class="muted small">· ' + acts.length + ' act.</span></td></tr>' +
               acts.map(function (a) {
                 const susp = a.estado === 'Suspendida';
-                return '<tr' + (g ? ' class="click" data-act="' + esc(a.id) + '"' : '') + (susp ? ' style="opacity:.55"' : '') + '>' +
+                return '<tr class="click" data-act="' + esc(a.id) + '"' + (susp ? ' style="opacity:.55"' : '') + '>' +
                   '<td class="muted">' + esc(a.codigoEdt) + '</td>' +
-                  '<td>' + (a.esHito ? '◆ ' : '') + esc(a.nombre) + (a.origen === 'CAMBIO' && !a.pesoLB ? ' <span class="tag gris" title="Agregada después de la línea base">nueva</span>' : '') + '</td>' +
-                  '<td class="small">' + (esc(a.responsable) || '<span class="muted">—</span>') + '</td>' +
+                  '<td>' + (a.esHito ? '◆ ' : '') + esc(a.nombre) + (a.origen === 'CAMBIO' && !a.pesoLB ? ' <span class="tag gris" title="Agregada después de la línea base">nueva</span>' : '') +
+                    (a.pendientes && a.pendientes.length ? ' <span class="muted small" title="Pendientes cumplidos">☑ ' + a.pendientesHechos + '/' + a.pendientes.length + '</span>' : '') +
+                    (a.adjuntos ? ' <span class="muted small" title="Respaldos">📎' + a.adjuntos + '</span>' : '') + '</td>' +
+                  '<td class="small">' + (esc(a.responsable) || '<span class="muted">—</span>') + (a.apoyo && a.apoyo.length ? ' <span class="muted" title="' + esc(a.apoyo.map(function (x) { return x.nombre; }).join(', ')) + '">+' + a.apoyo.length + '</span>' : '') + '</td>' +
                   '<td class="small" style="white-space:nowrap">' + (a.esHito ? f(a.fechaFinPlan) : f(a.fechaInicioPlan).substring(0, 5) + ' → ' + f(a.fechaFinPlan)) + '</td>' +
                   (mas ? '<td>' + a.diasHabiles + '</td><td>' + (a.esHito ? '—' : a.pesoCalculado.toFixed(1) + '%') + '</td>' : '') +
                   '<td>' + miniAvance(a.avanceReal || 0, a.esperadoPct, a.atrasada) + '</td><td>' + estadoTag(a) + '</td></tr>';
@@ -77,15 +79,15 @@
       on('btnLB', function () { modalLineaBase(pid, !!lb, false, !!det.proyecto.cargaHistorica); });
       on('btnVerLB', function () { recargar(pid, 'lineaBase'); });
       on('btnMas', function () { A.go('proyecto', { id: pid, tab: 'cronograma', masColumnas: !mas }); });
+      body.querySelectorAll('[data-act]').forEach(function (tr) {
+        tr.onclick = function () { panelActividad(c, c.actividades.filter(function (x) { return x.id === tr.getAttribute('data-act'); })[0], g); };
+      });
       if (!g) return;
       on('btnFase', function () { modalFase(pid, null); }); on('btnFase2', function () { modalFase(pid, null); });
       on('btnImp', function () { modalImportar(pid); }); on('btnImp2', function () { modalImportar(pid); });
       on('btnAct', function () { modalActividad(c, null); });
       body.querySelectorAll('[data-fase]').forEach(function (tr) {
         tr.onclick = function () { modalFase(pid, c.fases.filter(function (x) { return x.id === tr.getAttribute('data-fase'); })[0], !(porFase[tr.getAttribute('data-fase')] || []).length); };
-      });
-      body.querySelectorAll('[data-act]').forEach(function (tr) {
-        tr.onclick = function () { modalActividad(c, c.actividades.filter(function (x) { return x.id === tr.getAttribute('data-act'); })[0]); };
       });
     });
   };
@@ -115,6 +117,10 @@
         '<div class="full"><label>Actividad *</label><input type="text" name="nombre" maxlength="200" required value="' + esc(a && a.nombre) + '"></div>' +
         '<div><label>Fase *</label><select name="faseId" required>' + U.opciones(c.fases.map(function (x) { return { v: x.id, t: x.codigoEdt + '. ' + x.nombre }; }), a ? a.faseId : c.fases[c.fases.length - 1].id) + '</select></div>' +
         '<div><label>Responsable</label><select name="responsableEmail">' + U.opciones(resp, a && a.responsableEmail, true) + '</select></div>' +
+        '<div class="full"><label>Personas de apoyo' + U.ayuda('Además del responsable, otras personas que trabajan esta actividad en paralelo. Todas pueden reportar su avance.') + '</label>' +
+          '<div class="btn-row" style="gap:10px;flex-wrap:wrap">' + resp.map(function (r) {
+            return '<label class="check" style="margin:0"><input type="checkbox" data-apoyo value="' + esc(r.v) + '"' + (a && (a.apoyo || []).some(function (x) { return x.email === r.v; }) ? ' checked' : '') + '> ' + esc(r.t) + '</label>';
+          }).join('') + '</div></div>' +
         '<div><label>Inicio *</label><input type="date" name="fechaInicioPlan" required value="' + esc(a ? a.fechaInicioPlan : c.hoy) + '"></div>' +
         '<div><label>Fin *</label><input type="date" name="fechaFinPlan" required data-despues="fechaInicioPlan" value="' + esc(a && a.fechaFinPlan) + '"></div>' +
         '<div class="full"><label class="check"><input type="checkbox" name="esHito"' + (a && a.esHito ? ' checked' : '') + '> Es un hito (una sola fecha, no suma avance)</label></div>' +
@@ -137,12 +143,65 @@
           const d = U.leerForm(root); d.proyectoId = pid;
           if (a) { d.id = a.id; d.actualizado = a.actualizado || ''; d.creado = a.creado || ''; } else delete d.suspendida;
           if (d.esHito) d.fechaFinPlan = d.fechaFinPlan || d.fechaInicioPlan;
+          d.coResponsables = Array.prototype.map.call(root.querySelectorAll('[data-apoyo]:checked'), function (x) { return x.value; })
+            .filter(function (e) { return e !== d.responsableEmail; });
           return A.api('saveActividad', d).then(function () { U.toast('Guardado', 'ok'); recargar(pid, 'cronograma'); });
         }
       });
     const hito = m.querySelector('[name=esHito]'), fin = m.querySelector('[name=fechaFinPlan]'), ini = m.querySelector('[name=fechaInicioPlan]');
     const sync = function () { fin.closest('div').style.display = hito.checked ? 'none' : ''; if (hito.checked) fin.value = ini.value; };
     hito.onchange = sync; ini.addEventListener('change', function () { if (hito.checked) fin.value = ini.value; }); sync();
+  }
+
+  // -------- Panel de la actividad: pendientes (checklist), personas y respaldos
+  function panelActividad(c, a0, g) {
+    const pid = c.proyecto.id, yo = c.permisos.email;
+    const miembros = c.miembros.map(function (m) { return { v: m.email, t: m.nombre || m.email }; });
+    let verHechos = true;
+    const m = U.modal((a0.codigoEdt ? a0.codigoEdt + ' · ' : '') + a0.nombre,
+      '<div class="small muted" id="paInfo"></div><div id="paPend" style="margin-top:12px"></div>' +
+      '<h4 style="margin:16px 0 6px">Respaldos y documentos</h4><div id="paResp"></div>',
+      { extra: g ? [{ texto: 'Editar datos', onClick: function (mm, cerrar) { cerrar(); modalActividad(c, a0); } }] : [] });
+    const info = m.querySelector('#paInfo');
+    info.innerHTML = 'Responsable: <b>' + (esc(a0.responsable) || '—') + '</b>' + (a0.apoyo && a0.apoyo.length ? ' · Apoyo: ' + esc(a0.apoyo.map(function (x) { return x.nombre; }).join(', ')) : '') +
+      ' · ' + f(a0.fechaInicioPlan) + ' → ' + f(a0.fechaFinPlan);
+    const esMia = a0.responsableEmail === yo || (a0.apoyo || []).some(function (x) { return x.email === yo; });
+    const puede = g || esMia;
+    const pintar = function (r) {
+      const host = m.querySelector('#paPend');
+      const lista = r.pendientes.filter(function (x) { return verHechos || !x.hecha; });
+      host.innerHTML = '<div class="page-head" style="margin-bottom:6px"><b>Pendientes para cumplir la actividad</b>' +
+        (r.total ? '<span class="muted small">' + r.hechos + ' de ' + r.total + ' · ' + r.pct + '%</span>' : '') + '</div>' +
+        (r.total ? '<div style="height:6px;background:var(--surface-2,#eee);border-radius:4px;overflow:hidden;margin-bottom:8px"><div style="width:' + r.pct + '%;height:100%;background:var(--verde,#16a34a)"></div></div>' : '') +
+        (r.todosCumplidos ? '<div class="hint" style="margin-bottom:8px">✅ Todos los pendientes están cumplidos: ya puedes reportar el 100% en la pestaña Avance.</div>' :
+          (r.total ? '<div class="hint" style="margin-bottom:8px">La actividad llegará al 100% cuando se cumplan todos los pendientes.</div>' : '')) +
+        (r.hechos ? '<button class="link small" data-toggle>' + (verHechos ? 'Ocultar los marcados' : 'Mostrar los marcados') + '</button>' : '') +
+        lista.map(function (x) {
+          const mio = String(x.responsableEmail).toLowerCase() === yo;
+          return '<div style="display:flex;gap:8px;align-items:center;padding:5px 0"><input type="checkbox" data-pe="' + esc(x.id) + '"' + (x.hecha ? ' checked' : '') + (puede || mio ? '' : ' disabled') + '>' +
+            '<span style="flex:1' + (x.hecha ? ';text-decoration:line-through;color:var(--muted,#6b7280)' : '') + '">' + esc(x.descripcion) + (x.responsable ? ' <span class="muted small">· ' + esc(x.responsable) + '</span>' : '') + '</span>' +
+            (puede ? '<select data-quien="' + esc(x.id) + '" class="small" style="max-width:140px" aria-label="Asignar a">' + U.opciones(miembros, x.responsableEmail, true) + '</select>' +
+              '<button class="link small" data-del="' + esc(x.id) + '" title="Quitar">✕</button>' : '') + '</div>';
+        }).join('') +
+        (puede ? '<div class="btn-row" style="margin-top:8px"><input type="text" id="paNuevo" maxlength="300" placeholder="Añade un pendiente…" style="flex:1"><button id="paAdd">Añadir</button></div>' : '');
+      const act = function (payload) { return A.api('savePendienteActividad', Object.assign({ actividadId: a0.id }, payload)).then(pintar).catch(function (e) { U.err(e); }); };
+      const t = host.querySelector('[data-toggle]'); if (t) t.onclick = function () { verHechos = !verHechos; pintar(r); };
+      host.querySelectorAll('[data-pe]').forEach(function (cb) { cb.onchange = function () { act({ id: cb.getAttribute('data-pe'), hecha: cb.checked }); }; });
+      host.querySelectorAll('[data-quien]').forEach(function (sel) { sel.onchange = function () { act({ id: sel.getAttribute('data-quien'), responsableEmail: sel.value }); }; });
+      host.querySelectorAll('[data-del]').forEach(function (b) {
+        b.onclick = function () { A.api('deletePendienteActividad', { actividadId: a0.id, id: b.getAttribute('data-del') }).then(pintar).catch(U.err); };
+      });
+      const add = host.querySelector('#paAdd'), nuevo = host.querySelector('#paNuevo');
+      if (add) {
+        const ir = function () { if (nuevo.value.trim()) act({ descripcion: nuevo.value }); };
+        add.onclick = ir; nuevo.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); ir(); } };
+      }
+    };
+    const resumen = { pendientes: a0.pendientes || [], total: (a0.pendientes || []).length, hechos: a0.pendientesHechos || 0, pct: a0.pendientesPct || 0, todosCumplidos: (a0.pendientes || []).length > 0 && a0.pendientesHechos === a0.pendientes.length };
+    resumen.pendientes.forEach(function (x) { x.responsable = x.responsable || ''; });
+    pintar(resumen);
+    U.respaldos(m.querySelector('#paResp'), { proyectoId: pid, itemTipo: 'ACTIVIDAD', itemId: a0.id });
+    const cerrarX = m.querySelectorAll('[data-x]'); cerrarX.forEach(function (b) { const prev = b.onclick; b.onclick = function () { prev(); recargar(pid, 'cronograma'); }; });
   }
 
   // -------- Importación desde Excel (pegar celdas)
@@ -211,7 +270,7 @@
       const c = res[0], hist = res[1];
       const g = c.permisos.avanceTodos, yo = c.permisos.email;
       const abiertas = c.actividades.filter(function (a) { return a.estado !== 'Suspendida' && a.estado !== 'Finalizada'; })
-        .filter(function (a) { return (g && todas) || String(a.responsableEmail).toLowerCase() === yo; });
+        .filter(function (a) { return (g && todas) || String(a.responsableEmail).toLowerCase() === yo || (a.apoyo || []).some(function (x) { return x.email === yo; }); });
       // Arriba lo que ya empezó (o ya tiene avance); lo futuro va aparte y también se puede adelantar
       const lista = abiertas.filter(function (a) { return (a.lbInicio || a.fechaInicioPlan) <= c.hoy || (a.avanceReal || 0) > 0; })
         .sort(function (a, b) { return (b.esperadoPct * 100 - (b.avanceReal || 0)) - (a.esperadoPct * 100 - (a.avanceReal || 0)); });
@@ -230,7 +289,8 @@
           '<div class="small muted">' + info +
           (a.atrasada ? ' · <span style="color:var(--amarillo)">debería ir en ' + Math.round(a.esperadoPct * 100) + '%</span>' : '') +
           (futura ? ' · <span style="color:var(--verde)">adelantada</span>' : '') +
-          ' · <a href="#" data-fecha>otra fecha</a></div>' +
+          ' · <a href="#" data-fecha>otra fecha</a>' +
+          (a.pendientes && a.pendientes.length ? ' · <span title="Pendientes cumplidos">☑ ' + a.pendientesHechos + '/' + a.pendientes.length + '</span>' : '') + '</div>' +
           '<input type="date" name="fecha" value="' + esc(c.hoy) + '" max="' + esc(c.hoy) + '" style="display:none;max-width:170px;margin-top:6px"></div>' +
           '<div class="pbar-wrap">' + miniAvance(a.avanceReal || 0, a.esperadoPct, a.atrasada) + '</div>' +
           '<input type="number" name="avancePct" min="0" max="100" step="5" value="' + (a.avanceReal || 0) + '" aria-label="Nuevo avance">' +

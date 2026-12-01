@@ -18,6 +18,8 @@ const ACCIONES_TRAD = {
   saveFase: apiSaveFase_,
   deleteFase: apiDeleteFase_,
   saveActividad: apiSaveActividad_,
+  savePendienteActividad: apiSavePendiente_,
+  deletePendienteActividad: apiDeletePendiente_,
   deleteActividad: apiDeleteActividad_,
   importarActividades: apiImportarActividades_,
   reportarAvance: apiReportarAvance_,
@@ -251,13 +253,22 @@ function apiGetCronograma_(q) {
   Db.where('Miembros', { proyectoId: id }).forEach(function (m) { nombres[m.email] = nombreUsuario_(m.email); });
 
   const respetaPred = ajuste_('avance.respetarPredecesoras') !== false;
+  const pendPorAct = {}, adjPorItem = {};
+  Db.where('PendientesActividad', { proyectoId: id }).forEach(function (x) { (pendPorAct[x.actividadId] = pendPorAct[x.actividadId] || []).push(x); });
+  Db.where('Adjuntos', { proyectoId: id }).forEach(function (x) { adjPorItem[x.itemId] = (adjPorItem[x.itemId] || 0) + 1; });
   const filas = acts.map(function (a) {
     const lb = lbDet[a.id];
     const ini = lb ? lb.fechaInicioPlan : a.fechaInicioPlan, fin = lb ? lb.fechaFinPlan : a.fechaFinPlan;
     const esperado = a.estado === 'Suspendida' ? 0 : esperadoActividad_(ini, fin, hoy, cal);
     const real = (Number(a.avanceReal) || 0) / 100;
+    const pend = (pendPorAct[a.id] || []).slice().sort(function (x, y) { return (x.orden || 0) - (y.orden || 0); });
+    const hechosP = pend.filter(function (x) { return x.hecha; }).length;
     return Object.assign({}, a, {
       responsable: nombres[a.responsableEmail] || nombreUsuario_(a.responsableEmail),
+      apoyo: coRespDe_(a).map(function (e) { return { email: e, nombre: nombres[e] || nombreUsuario_(e) }; }),
+      pendientes: pend.map(function (x) { return Object.assign({}, x, { responsable: x.responsableEmail ? nombreUsuario_(x.responsableEmail) : '' }); }),
+      pendientesHechos: hechosP, pendientesPct: pend.length ? Math.round(100 * hechosP / pend.length) : 0,
+      adjuntos: adjPorItem[a.id] || 0,
       diasHabiles: a.fechaInicioPlan && a.fechaFinPlan ? Calc.contarHabiles(a.fechaInicioPlan, a.fechaFinPlan, cal) : 0,
       pesoCalculado: pesosActuales[a.id] == null ? 0 : pesosActuales[a.id],
       pesoLB: lb ? lb.unidades : null,
@@ -326,6 +337,86 @@ function validarActividad_(d, p, idPropio) {
   if (d.fechaInicioPlan < p.fechaInicio) throw new Error('"' + d.nombre + '" empieza antes que el proyecto (' + p.fechaInicio + ').');
 }
 
+// ============================================================ varias personas y lista de pendientes por actividad
+/** Co-responsables de la actividad (además del responsable principal). */
+function coRespDe_(a) {
+  return String(a.coResponsables || '').split(',').map(function (x) { return x.trim().toLowerCase(); }).filter(function (x) { return x; });
+}
+
+/** ¿Esta persona trabaja la actividad (responsable principal o apoyo)? */
+function esResponsableAct_(a, email) {
+  const e = String(email || '').toLowerCase();
+  return !!e && (String(a.responsableEmail || '').toLowerCase() === e || coRespDe_(a).indexOf(e) >= 0);
+}
+
+function pendientesDe_(actId) {
+  return Db.where('PendientesActividad', { actividadId: actId }).sort(function (a, b) { return (a.orden || 0) - (b.orden || 0); });
+}
+
+/** Lista de pendientes con su avance (como la barra de un checklist). */
+function resumenPendientes_(actId) {
+  const lista = pendientesDe_(actId).map(function (x) {
+    return Object.assign({}, x, { responsable: x.responsableEmail ? nombreUsuario_(x.responsableEmail) : '' });
+  });
+  const hechos = lista.filter(function (x) { return x.hecha; }).length;
+  return { pendientes: lista, total: lista.length, hechos: hechos, pct: lista.length ? Math.round(100 * hechos / lista.length) : 0, todosCumplidos: lista.length > 0 && hechos === lista.length };
+}
+
+function pendienteYActividad_(q) {
+  const a = Db.get('Actividades', requerido_(q.actividadId, 'actividad'));
+  if (!a) throw new Error('Actividad no encontrada.');
+  Auth.requireWork(a.proyectoId);
+  if (a.estado === 'Suspendida') throw new Error('La actividad está suspendida.');
+  return a;
+}
+
+function gestionaActividad_(a) {
+  return Auth.can(a.proyectoId, 'PLAN_EDITAR') || Auth.can(a.proyectoId, 'AVANCE_TODOS') || esResponsableAct_(a, Auth.email());
+}
+
+function apiSavePendiente_(q) {
+  const a = pendienteYActividad_(q);
+  const yo = Auth.email();
+  const gestor = gestionaActividad_(a);
+  const ex = q.id ? Db.get('PendientesActividad', q.id) : null;
+  if (q.id && (!ex || ex.actividadId !== a.id)) throw new Error('Pendiente no encontrado.');
+  const datos = {};
+  if (q.descripcion !== undefined) datos.descripcion = txt_(q.descripcion, 300);
+  if (q.responsableEmail !== undefined) {
+    const e = txt_(q.responsableEmail, 150).toLowerCase();
+    if (e && equipoActivo_(a.proyectoId).indexOf(e) < 0) throw new Error(e + ' no es parte del equipo de este proyecto.');
+    datos.responsableEmail = e;
+  }
+  if (q.hecha !== undefined) {
+    datos.hecha = q.hecha === true || q.hecha === 'true';
+    datos.fechaHecha = datos.hecha ? hoy_() : '';
+  }
+  const soloMarca = Object.keys(datos).every(function (k) { return k === 'hecha' || k === 'fechaHecha'; });
+  if (!gestor && !(ex && soloMarca && String(ex.responsableEmail).toLowerCase() === yo)) {
+    throw new Error('Solo quienes trabajan la actividad o gestionan el plan editan sus pendientes.');
+  }
+  Db.tx(function (tx) {
+    if (ex) {
+      if (datos.descripcion === '') delete datos.descripcion;
+      tx.update('PendientesActividad', ex.id, datos);
+    } else {
+      if ((datos.descripcion || '').length < 2) throw new Error('Describe el pendiente.');
+      const orden = pendientesDe_(a.id).reduce(function (m, x) { return Math.max(m, x.orden || 0); }, 0) + 1;
+      tx.insert('PendientesActividad', Object.assign({ actividadId: a.id, proyectoId: a.proyectoId, hecha: false, orden: orden }, datos));
+    }
+  });
+  return resumenPendientes_(a.id);
+}
+
+function apiDeletePendiente_(q) {
+  const a = pendienteYActividad_(q);
+  if (!gestionaActividad_(a)) throw new Error('Solo quienes trabajan la actividad o gestionan el plan quitan pendientes.');
+  const x = Db.get('PendientesActividad', requerido_(q.id, 'pendiente'));
+  if (!x || x.actividadId !== a.id) throw new Error('Pendiente no encontrado.');
+  Db.tx(function (tx) { tx.remove('PendientesActividad', x.id); });
+  return resumenPendientes_(a.id);
+}
+
 function apiSaveActividad_(q) {
   const pid = requerido_(q.proyectoId, 'proyecto');
   Auth.require(pid, 'PLAN_EDITAR');
@@ -340,6 +431,13 @@ function apiSaveActividad_(q) {
     presupuesto: Validar.numero(q.presupuesto, 'Presupuesto', 0, 1e10, 2)
   };
   if (datos.esHito) datos.fechaInicioPlan = datos.fechaFinPlan;
+  if (q.coResponsables !== undefined) {
+    const lista = (Array.isArray(q.coResponsables) ? q.coResponsables : String(q.coResponsables || '').split(','))
+      .map(function (x) { return String(x).trim().toLowerCase(); }).filter(function (x, i, arr) { return x && x !== datos.responsableEmail && arr.indexOf(x) === i; });
+    if (lista.length > 10) throw new Error('Una actividad admite hasta 10 personas de apoyo.');
+    lista.forEach(function (e) { if (!Db.get('Usuarios', e)) throw new Error(e + ' no es un usuario registrado.'); });
+    datos.coResponsables = lista.join(',');
+  }
   validarActividad_(datos, p, q.id);
   if (datos.predecesoras) {
     const codigos = actividadesProyecto_(pid).filter(function (x) { return x.id !== q.id; }).map(function (x) { return String(x.codigoEdt); });
@@ -377,6 +475,8 @@ function apiDeleteActividad_(q) {
       tx.update('Actividades', a.id, { estado: 'Suspendida' });
       return { suspendida: true, mensaje: 'La actividad ya está en la línea base o tiene avance: se marcó como Suspendida para conservar el historial.' };
     }
+    Db.where('PendientesActividad', { actividadId: a.id }).forEach(function (x) { tx.remove('PendientesActividad', x.id); });
+    Db.where('Adjuntos', { itemId: a.id }).forEach(function (x) { tx.remove('Adjuntos', x.id); });
     tx.remove('Actividades', a.id);
     return { eliminada: true };
   });
@@ -495,7 +595,7 @@ function apiReportarAvance_(q) {
   const email = Auth.email();
   if (!Auth.can(p.id, 'AVANCE_TODOS')) {
     if (!Auth.can(p.id, 'AVANCE_PROPIO')) throw new Error('Tu rol es de solo lectura en este proyecto.');
-    if (String(a.responsableEmail).toLowerCase() !== email) throw new Error('Solo el responsable de la actividad o alguien con permiso para reportar por todos puede reportar su avance.');
+    if (!esResponsableAct_(a, email)) throw new Error('Solo las personas de la actividad o alguien con permiso para reportar por todos pueden reportar su avance.');
   }
   if (a.estado === 'Suspendida') throw new Error('La actividad está suspendida.');
   const pct = Validar.numero(q.avancePct, 'Avance', 0, 100, 1, true);
@@ -505,6 +605,9 @@ function apiReportarAvance_(q) {
   if (fecha > hoy) throw new Error('No puedes reportar avance con fecha futura.');
   if (fecha < p.fechaInicio) throw new Error('La fecha es anterior al inicio del proyecto.');
   const anterior = Number(a.avanceReal) || 0;
+  // Con lista de pendientes, la actividad solo llega al 100% cuando se cumplieron todos
+  const abiertos = pendientesDe_(a.id).filter(function (x) { return !x.hecha; }).length;
+  if (pct >= 100 && abiertos) throw new Error('No se puede cerrar al 100%: faltan ' + abiertos + ' pendiente(s) de la lista por cumplir.');
   // Un reporte con fecha anterior al último desordenaría la curva real
   const previos = Db.where('AvanceActividades', { actividadId: a.id });
   const ultimo = previos.reduce(function (m, r) { return !m || r.fecha > m.fecha || (r.fecha === m.fecha && r.creado > m.creado) ? r : m; }, null);
@@ -985,7 +1088,7 @@ function apiMisPendientes_() {
   Db.all('AvanceActividades').forEach(function (r) { if (!ultimos[r.actividadId] || r.fecha > ultimos[r.actividadId]) ultimos[r.actividadId] = r.fecha; });
   const lb = {};
   Db.all('Actividades').filter(function (a) {
-    return proyectos[a.proyectoId] && String(a.responsableEmail).toLowerCase() === yo && a.estado !== 'Finalizada' && a.estado !== 'Suspendida';
+    return proyectos[a.proyectoId] && esResponsableAct_(a, yo) && a.estado !== 'Finalizada' && a.estado !== 'Suspendida';
   }).forEach(function (a) {
     const p = proyectos[a.proyectoId];
     if (!Auth.can(p.id, 'AVANCE_PROPIO') && !Auth.can(p.id, 'AVANCE_TODOS')) return;

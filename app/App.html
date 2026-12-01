@@ -1224,11 +1224,63 @@
         } });
   }
 
+  /** Respaldos (enlaces y archivos) de una actividad o historia. host: contenedor vacío; d: {proyectoId,itemTipo,itemId} */
+  function respaldos(host, d, alCambiar) {
+    const tam = function (n) { return n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; };
+    const post = function (url, cuerpo, cab) {
+      return fetch(url, { method: 'POST', credentials: 'same-origin', headers: Object.assign({ 'X-MyWay': '1' }, cab || {}), body: cuerpo })
+        .then(function (r) { return r.json(); }).then(function (r) { if (!r.ok) throw new Error(r.error || 'No se pudo.'); return r.data; });
+    };
+    const pintar = function () {
+      host.innerHTML = '<div class="muted small">Cargando respaldos…</div>';
+      return api('listAdjuntos', d).then(function (r) {
+        host.innerHTML =
+          (r.items.length ? '<ul class="lista-resp" style="list-style:none;padding:0;margin:0">' + r.items.map(function (x) {
+            return '<li style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line, #e5e7eb)">' +
+              '<span aria-hidden="true">' + (x.tipo === 'ENLACE' ? '🔗' : '📎') + '</span>' +
+              '<div style="flex:1;min-width:0"><a href="' + esc(x.url) + '" target="_blank" rel="noopener noreferrer"' + (x.tipo === 'ARCHIVO' ? ' download' : '') + '><b>' + esc(x.nombre) + '</b></a>' +
+              '<div class="small muted">' + esc(x.usuario) + ' · ' + esc(String(x.creado).substring(0, 10)) + (x.tipo === 'ARCHIVO' ? ' · ' + tam(x.tamano) : '') + (x.nota ? ' · ' + esc(x.nota) : '') + '</div></div>' +
+              (x.puedeBorrar ? '<button class="link small" data-quitar="' + esc(x.id) + '" title="Quitar">Quitar</button>' : '') + '</li>';
+          }).join('') + '</ul>' : '<div class="muted small">Aún no hay respaldos. Agrega el enlace de Drive/SharePoint o sube un archivo.</div>') +
+          (r.puedeAgregar ? '<div class="btn-row" style="margin-top:8px"><button data-enlace>+ Enlace (Drive, etc.)</button><button data-archivo>+ Subir archivo</button>' +
+            '<input type="file" data-file style="display:none"></div><div data-form></div>' : '');
+        host.querySelectorAll('[data-quitar]').forEach(function (b) {
+          b.onclick = function () {
+            if (!window.confirm('¿Quitar este respaldo?')) return;
+            post('/adjuntos/' + encodeURIComponent(b.getAttribute('data-quitar')) + '/quitar', '{}', { 'Content-Type': 'application/json' })
+              .then(function () { toast('Respaldo quitado', 'ok'); pintar(); if (alCambiar) alCambiar(); }).catch(err);
+          };
+        });
+        const be = host.querySelector('[data-enlace]'), ba = host.querySelector('[data-archivo]'), fi = host.querySelector('[data-file]');
+        if (be) be.onclick = function () {
+          const f = host.querySelector('[data-form]');
+          f.innerHTML = '<div class="form" style="margin-top:8px"><div class="full"><label>Enlace *</label><input type="url" data-url placeholder="https://drive.google.com/…"></div>' +
+            '<div><label>Nombre</label><input type="text" data-nom maxlength="150" placeholder="Ej. Acta de reunión"></div><div><label>Nota</label><input type="text" data-nota maxlength="300"></div>' +
+            '<div class="full btn-row"><button class="primary" data-guardar>Agregar</button></div></div>';
+          f.querySelector('[data-guardar]').onclick = function () {
+            api('agregarEnlace', Object.assign({}, d, { url: f.querySelector('[data-url]').value, nombre: f.querySelector('[data-nom]').value, nota: f.querySelector('[data-nota]').value }))
+              .then(function () { toast('Enlace agregado', 'ok'); pintar(); if (alCambiar) alCambiar(); }).catch(err);
+          };
+        };
+        if (ba) ba.onclick = function () { fi.click(); };
+        if (fi) fi.onchange = function () {
+          const file = fi.files[0]; if (!file) return;
+          loading(true);
+          post('/adjuntos/subir', file, { 'Content-Type': 'application/octet-stream',
+            'X-Adjunto': encodeURIComponent(JSON.stringify({ proyectoId: d.proyectoId, itemTipo: d.itemTipo, itemId: d.itemId, nombre: file.name, mime: file.type })) })
+            .then(function () { loading(false); toast('Archivo subido', 'ok'); pintar(); if (alCambiar) alCambiar(); })
+            .catch(function (e) { loading(false); err(e); });
+        };
+      }).catch(function (e) { host.innerHTML = '<div class="muted small">' + esc(e.message) + '</div>'; });
+    };
+    return pintar();
+  }
+
   window.App = {
     avisoHistorico: avisoHistorico,
     go: go, api: api, tabs: TAB_RENDER, S: S,
     ui: { ayuda: ayuda, validarCampos: validarCampos, esc: esc, fmtFecha: fmtFecha, pct: pct, toast: toast, err: err, modal: modal, leerForm: leerForm,
-      opciones: opciones, el: el, cargarUsuarios: cargarUsuarios, semaforo: semaforo, barraAvance: barraAvance, debounce: debounce },
+      opciones: opciones, el: el, cargarUsuarios: cargarUsuarios, semaforo: semaforo, barraAvance: barraAvance, debounce: debounce, respaldos: respaldos },
     llevarAClaude: llevarAClaude
   };
   iniciar();
