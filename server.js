@@ -311,6 +311,15 @@ var ini=function(){var n=(document.getElementById('tbUser')||{}).textContent||''
     h = h.replace('<head>', '<head>\n  <meta name="viewport" content="width=device-width, initial-scale=1">');
     return h.replace('<script>window.APP_VERSION', RUN + '\n  <script>window.APP_VERSION');
   }
+
+  // ---- Logo e íconos (públicos: los usa también la pantalla de ingreso)
+  const IMAGENES = new Set(['logo-completo.png', 'marca.png', 'marca-grande.png', 'icono-32.png', 'icono-180.png', 'icono-192.png', 'icono-512.png', 'favicon.ico']);
+  const enviarImagen = (nombre, res) => res.set('Cache-Control', 'public, max-age=86400').sendFile(nombre, { root: path.join(DIR_APP, 'img') });
+  app.get('/img/:nombre', (req, res) => IMAGENES.has(req.params.nombre) ? enviarImagen(req.params.nombre, res) : res.status(404).end());
+  app.get('/favicon.ico', (req, res) => enviarImagen('favicon.ico', res));
+  app.get('/manifest.webmanifest', (req, res) => res.type('application/manifest+json').set('Cache-Control', 'public, max-age=86400').json({
+    name: 'MyWay · Gestión de proyectos', short_name: 'MyWay', start_url: '/', display: 'standalone', background_color: '#ffffff', theme_color: '#1f3a5f',
+    icons: [{ src: '/img/icono-192.png', sizes: '192x192', type: 'image/png' }, { src: '/img/icono-512.png', sizes: '512x512', type: 'image/png' }] }));
   const INDEX = renderIndex();
   app.get('/', exigirSesion('pagina'), (req, res) => res.type('html').set('Cache-Control', 'no-store')
     .send(entorno.esAdmin(req.usuario) ? INDEX.replace('window.MYWAY_SERVER=true;', 'window.MYWAY_SERVER=true;window.MYWAY_ADMIN=true;') : INDEX));
