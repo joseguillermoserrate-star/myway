@@ -343,10 +343,10 @@ function conectorEjecutar_(b) {
 function normal_(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim(); }
 
 /** Busca un proyecto visible por id o por parte del nombre. */
-function resolverProyecto_(ref) {
+function resolverProyecto_(ref, incluirArchivados) {
   const r = normal_(ref);
   if (!r) throw new Error('Indica el proyecto (nombre o código).');
-  const vis = proyectosVisibles_().filter(function (p) { return p.estado !== 'Archivado'; });
+  const vis = proyectosVisibles_().filter(function (p) { return incluirArchivados || p.estado !== 'Archivado'; });
   const exacto = vis.filter(function (p) { return normal_(p.id) === r || normal_(p.nombre) === r; })[0];
   if (exacto) return exacto;
   const varios = vis.filter(function (p) { return normal_(p.nombre).indexOf(r) >= 0; });
