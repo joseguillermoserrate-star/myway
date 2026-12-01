@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { libro } = require('./almacen');
 
-const ORDEN = ['Config.gs', 'Calc.gs', 'Db.gs', 'Auth.gs', 'Validar.gs', 'Api.gs', 'Ajustes.gs', 'Tradicional.gs', 'Control.gs', 'Scrum.gs', 'Integraciones.gs', 'Conector.gs', 'Setup.gs', 'Code.gs'];
+const ORDEN = ['Config.gs', 'Calc.gs', 'Db.gs', 'Auth.gs', 'Validar.gs', 'Api.gs', 'Ajustes.gs', 'Tradicional.gs', 'Control.gs', 'Scrum.gs', 'Avisos.gs', 'Integraciones.gs', 'Conector.gs', 'Setup.gs', 'Code.gs'];
 
 /**
  * opciones: { dirApp, almacen, adminEmail, urlPublica, correo: fn(o) | null, ahora: fn() | null }
@@ -109,7 +109,7 @@ function crearEntorno(op) {
   const todos = fs.readdirSync(op.dirApp).filter(f => f.endsWith('.gs'));
   const archivos = ORDEN.filter(f => todos.includes(f)).concat(todos.filter(f => !ORDEN.includes(f)));
   const codigo = archivos.map(f => fs.readFileSync(path.join(op.dirApp, f), 'utf8')).join('\n;\n') +
-    '\n;globalThis.__app = { api, setup, Db, Auth, APP, SCHEMA, ajuste_, snapshotDiario, recordatorioDaily, avisoDailySM, avisoAcuerdos, conectorEjecutar_ };';
+    '\n;globalThis.__app = { api, setup, Db, Auth, APP, SCHEMA, ajuste_, snapshotDiario, recordatorioDaily, avisoDailySM, avisoAcuerdos, conectorEjecutar_, avisosPorToken, avisosCambiar, enlaceAvisos_ };';
   vm.runInContext(codigo, ctx, { filename: 'myway.gs' });
   const app = ctx.__app;
 

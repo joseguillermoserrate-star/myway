@@ -1691,11 +1691,22 @@ function faltantesDaily_() {
 
 function enviarCorreo_(tipo, destinatarios, asunto, cuerpo) {
   if (!destinatarios.length) return;
+  // Cada persona decide si recibe este aviso; lleva su propio enlace para activarlo o desactivarlo
+  const quienes = destinatarios.filter(function (e) { return avisoActivo_(e, tipo); });
+  if (!quienes.length) return;
   let estado = 'ENVIADO';
-  try {
-    MailApp.sendEmail({ to: destinatarios.join(','), subject: asunto, htmlBody: cuerpo, name: APP.NOMBRE });
-  } catch (e) { estado = 'ERROR: ' + String(e.message || e).substring(0, 200); }
-  Db.tx(function (tx) { tx.append('Notificaciones', { fecha: new Date(), tipo: tipo, destinatarios: destinatarios.join(','), asunto: asunto, estado: estado }); });
+  const base = urlApp_();
+  quienes.forEach(function (e) {
+    try {
+      const o = { to: e, subject: asunto, htmlBody: cuerpo + pieAvisos_(e, tipo), name: APP.NOMBRE };
+      if (base && TIPOS_AVISO[tipo]) {
+        const f = filaAvisos_(e, true);
+        o.headers = { 'List-Unsubscribe': '<' + base + '/avisos/baja?t=' + f.token + '&tipo=' + tipo + '>', 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' };
+      }
+      MailApp.sendEmail(o);
+    } catch (err) { estado = 'ERROR: ' + String(err.message || err).substring(0, 200); }
+  });
+  Db.tx(function (tx) { tx.append('Notificaciones', { fecha: new Date(), tipo: tipo, destinatarios: quienes.join(','), asunto: asunto, estado: estado }); });
 }
 
 function urlApp_() {

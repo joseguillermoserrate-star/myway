@@ -84,5 +84,9 @@ El daily ahora se relaciona con las tareas y las historias del sprint:
 - **Ficha de la historia:** «Menciones en el daily» con quién hizo, hará o bloqueó cada tarea.
 - **Claude:** `gestionar_tarea` acepta `responsable2` y `fecha_programada`; `registrar_daily` acepta `tareas_hice`, `tareas_hare` y `historia_bloqueada`.
 
+## Avisos por correo que cada persona activa o desactiva
+
+Los correos opcionales (recordatorio de daily pendiente, aviso al Scrum Master de quién falta y acuerdos por vencer) llevan al pie dos enlaces personales: **Dejar de recibir este aviso** y **Administrar mis avisos**. Abren `/avisos?t=<llave>` sin iniciar sesión, donde cada persona activa o desactiva cada aviso o todos a la vez. Los correos también traen la cabecera `List-Unsubscribe` (baja de un clic en Gmail y Outlook). También está en **Mi cuenta → Mis avisos por correo**. Sin ninguna preferencia guardada, todos los avisos están activos. El correo de acceso a la cuenta no se puede desactivar. Requiere `PUBLIC_URL` para armar los enlaces.
+
 ## Eliminar un proyecto (administrador)
 En **Configuración del proyecto → Eliminar proyecto…** el administrador puede borrar un proyecto con todo su historial (historias, sprints, actividades, línea base, daily, riesgos, costos). Hay que escribir el nombre exacto del proyecto para confirmar y no se puede deshacer. Desde Claude existe `eliminar_proyecto`, que pide `confirmar: true` después de que la persona lo confirme. Si solo se quiere ocultar, basta archivarlo.

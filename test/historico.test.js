@@ -216,6 +216,34 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   const malo = comoAna('registrarDaily', { proyectoId: pc.id, hice: 'algo', tareasHare: ['TAR-NO-EXISTE'] });
   assert(!malo.ok && /no pertenece a este proyecto/.test(malo.error)); ok('no acepta tareas de otro proyecto');
 
+  // =========================================================== Avisos por correo: activar y desactivar desde el correo
+  const recibidos = (asunto) => correos.filter(c => c.to === DEV && new RegExp(asunto).test(c.subject || '')).length;
+  const a0 = recibidos('Daily pendiente · Correcciones');
+  ctx.entorno.ejecutar('', a => a.recordatorioDaily());
+  assert.equal(recibidos('Daily pendiente · Correcciones'), a0 + 1);
+  const mailDev = correos.filter(c => c.to === DEV && /Daily pendiente · Correcciones/.test(c.subject)).pop();
+  const token = (mailDev.htmlBody.match(/\/avisos\?t=([0-9a-f]{48})&tipo=DAILY_RECORDATORIO/) || [])[1];
+  assert(token && /Dejar de recibir este aviso/.test(mailDev.htmlBody)); ok('el recordatorio trae un enlace para dejar de recibirlo');
+  assert(/avisos\/baja\?t=/.test(mailDev.headers['List-Unsubscribe']) && mailDev.headers['List-Unsubscribe-Post'] === 'List-Unsubscribe=One-Click'); ok('el correo trae la baja de un clic del programa de correo');
+  const pag = await web('/avisos?t=' + token + '&tipo=DAILY_RECORDATORIO');
+  const html = await pag.text();
+  assert(pag.status === 200 && /Recordatorio de daily pendiente/.test(html) && /Dev Uno/.test(html), pag.status + ' ' + html.substring(0, 600)); ok('el enlace abre la página de avisos sin iniciar sesión');
+  const off = await (await form('/avisos', { t: token, tipo: 'DAILY_RECORDATORIO', activo: '0' })).text();
+  assert(/Dejarás de recibir/.test(off)); ok('desde la página se desactiva el aviso');
+  ctx.entorno.ejecutar('', a => a.recordatorioDaily());
+  assert.equal(recibidos('Daily pendiente · Correcciones'), a0 + 1); ok('quien lo desactivó ya no recibe el recordatorio');
+  await form('/avisos', { t: token, tipo: 'DAILY_RECORDATORIO', activo: '1' });
+  ctx.entorno.ejecutar('', a => a.recordatorioDaily());
+  assert.equal(recibidos('Daily pendiente · Correcciones'), a0 + 2); ok('al activarlo de nuevo vuelve a recibirlo');
+  const baja = await web('/avisos/baja?t=' + token + '&tipo=DAILY_RECORDATORIO', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'List-Unsubscribe=One-Click' });
+  assert.equal(baja.status, 200);
+  ctx.entorno.ejecutar('', a => a.recordatorioDaily());
+  assert.equal(recibidos('Daily pendiente · Correcciones'), a0 + 2); ok('la baja de un clic desactiva el aviso');
+  assert.equal((await web('/avisos?t=' + 'a'.repeat(48))).status, 404); ok('una llave inventada no muestra nada');
+  const todos = await (await form('/avisos', { t: token, tipo: 'TODOS', activo: '0' })).text();
+  assert((todos.match(/Desactivado/g) || []).length === 3); ok('se pueden desactivar todos los avisos de una vez');
+  assert(/Mis avisos por correo/.test(await (await web('/cuenta')).text())); ok('«Mi cuenta» tiene el acceso a Mis avisos por correo');
+
   // =========================================================== Eliminar proyecto (administrador)
   const pe = await proyecto({ tipo: 'SCRUM', nombre: 'Para borrar', fechaInicio: dia(-1), fechaFinPlan: dia(30), duracionSprintDias: 5 });
   await historia(pe.id, 'Una historia', 2);

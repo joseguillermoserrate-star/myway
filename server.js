@@ -47,7 +47,7 @@ if (CFG.smtp) {
   const nodemailer = require('nodemailer');
   const t = nodemailer.createTransport({ host: CFG.smtp.host, port: CFG.smtp.port, secure: CFG.smtp.port === 465,
     auth: CFG.smtp.user ? { user: CFG.smtp.user, pass: CFG.smtp.pass } : undefined });
-  enviarCorreo = o => t.sendMail({ from: `MyWay <${CFG.smtp.from}>`, to: o.to, subject: o.subject, html: o.htmlBody, text: o.body })
+  enviarCorreo = o => t.sendMail({ from: `MyWay <${CFG.smtp.from}>`, to: o.to, subject: o.subject, html: o.htmlBody, text: o.body, headers: o.headers })
     .catch(e => console.error('Correo no enviado a', o.to, '-', e.message));
 }
 
@@ -220,8 +220,35 @@ function crearApp(ctx) {
     res.redirect('/');
   });
 
+  // ---------------------------------------------------------- avisos por correo (enlace personal, sin sesión)
+  const avisosDe = (t) => ctx.entorno.ejecutar('', a => a.avisosPorToken(t));
+  const cambiarAviso = (t, tipo, activo) => ctx.entorno.ejecutar('', a => a.avisosCambiar(t, tipo, activo));
+  const sinAvisos = res => res.status(404).type('html').send(paginas.mensaje('Enlace no válido', 'Este enlace de avisos no existe. Usa el que viene al pie de un correo de MyWay.'));
+  app.get('/avisos', (req, res) => {
+    const d = avisosDe(req.query.t);
+    if (!d) return sinAvisos(res);
+    res.type('html').send(paginas.avisos({ token: req.query.t, datos: d, tipo: req.query.tipo }));
+  });
+  app.post('/avisos', form, (req, res) => {
+    const activo = req.body.activo === '1';
+    const d = cambiarAviso(req.body.t, req.body.tipo, activo);
+    if (!d) return sinAvisos(res);
+    const nombre = (d.items.find(i => i.tipo === req.body.tipo) || {}).nombre;
+    res.type('html').send(paginas.avisos({ token: req.body.t, datos: d, tipo: req.body.tipo,
+      aviso: req.body.tipo === 'TODOS' ? (activo ? 'Activaste todos los avisos.' : 'Desactivaste todos los avisos.') : (nombre ? (activo ? 'Volverás a recibir: ' : 'Dejarás de recibir: ') + nombre + '.' : '') }));
+  });
+  // Baja con un clic desde el botón «Cancelar suscripción» del programa de correo (RFC 8058)
+  app.post('/avisos/baja', form, (req, res) => {
+    const d = cambiarAviso(req.query.t, req.query.tipo, false);
+    if (!d) return res.status(404).end();
+    res.status(200).end();
+  });
+  // Quien abre el enlace desde un navegador (GET) ve la página para decidir
+  app.get('/avisos/baja', (req, res) => res.redirect('/avisos?t=' + encodeURIComponent(req.query.t || '') + '&tipo=' + encodeURIComponent(req.query.tipo || '')));
+
   app.get('/cuenta', exigirSesion('pagina'), (req, res) => {
-    res.type('html').send(paginas.cuenta({ email: req.usuario, primera: !!req.query.primera }));
+    const enlaceAvisos = req.query.primera ? '' : ctx.entorno.ejecutar(req.usuario, a => a.enlaceAvisos_(req.usuario, '')).replace(/^https?:\/\/[^/]+/, '');
+    res.type('html').send(paginas.cuenta({ email: req.usuario, primera: !!req.query.primera, enlaceAvisos }));
   });
   app.post('/cuenta', form, exigirSesion('pagina'), (req, res) => {
     const primera = !!(db.prepare('SELECT debe_cambiar FROM credenciales WHERE email = ?').get(req.usuario) || {}).debe_cambiar;

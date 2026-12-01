@@ -47,7 +47,7 @@ function activar({ token, email, error }) {
     </form>`);
 }
 
-function cuenta({ email, error, ok, primera }) {
+function cuenta({ email, error, ok, primera, enlaceAvisos }) {
   return marco('Mi cuenta', `
     ${error ? `<div class="error">${esc(error)}</div>` : ''}${ok ? `<div class="ok">${esc(ok)}</div>` : ''}
     <p class="nota" style="margin-top:0">${primera ? 'Por seguridad, cambia la contraseña inicial antes de continuar.' : 'Cambiar la contraseña de'} <b>${esc(email)}</b></p>
@@ -57,6 +57,7 @@ function cuenta({ email, error, ok, primera }) {
       <label for="c2">Repítela</label><input id="c2" name="clave2" type="password" minlength="10" required autocomplete="new-password">
       <button type="submit">Cambiar contraseña</button>
     </form>
+    ${primera || !enlaceAvisos ? '' : `<p class="nota"><a href="${esc(enlaceAvisos)}">Mis avisos por correo</a> (recordatorios del daily y acuerdos)</p>`}
     ${primera ? '' : '<p class="nota"><a href="/">← Volver a MyWay</a></p>'}`);
 }
 
@@ -64,4 +65,24 @@ function mensaje(titulo, texto) {
   return marco(titulo, `<p class="nota" style="margin-top:0">${texto}</p><a class="btn" href="/ingresar">Ir a ingresar</a>`);
 }
 
-module.exports = { ingresar, activar, cuenta, mensaje, esc };
+/** Avisos por correo: cada persona activa o desactiva lo que recibe, sin iniciar sesión. */
+function avisos({ token, datos, tipo, aviso }) {
+  const filas = datos.items.map(i => `
+    <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;margin-top:12px;${i.tipo === tipo ? 'outline:2px solid #3b82f6;' : ''}">
+      <div style="display:flex;justify-content:space-between;gap:10px;align-items:center"><b style="font-size:14px">${esc(i.nombre)}</b>
+        <span style="font-size:12px;font-weight:700;color:${i.activo ? '#166534' : '#991b1b'}">${i.activo ? 'Activo' : 'Desactivado'}</span></div>
+      <div class="nota" style="margin:4px 0 0">${esc(i.detalle)}</div>
+      <form method="post" action="/avisos"><input type="hidden" name="t" value="${esc(token)}"><input type="hidden" name="tipo" value="${esc(i.tipo)}">
+        <input type="hidden" name="activo" value="${i.activo ? '0' : '1'}">
+        <button type="submit" style="margin-top:10px;padding:8px;${i.activo ? 'background:#fff;color:#991b1b;border:1px solid #fca5a5' : ''}">${i.activo ? 'Dejar de recibirlo' : 'Volver a recibirlo'}</button></form>
+    </div>`).join('');
+  const todosOff = datos.items.every(i => !i.activo);
+  return marco('Mis avisos por correo', `
+    <p class="nota" style="margin-top:0">Avisos que <b>${esc(datos.nombre || datos.email)}</b> recibe en <b>${esc(datos.email)}</b>.</p>
+    ${aviso ? `<div class="ok">${esc(aviso)}</div>` : ''}${filas}
+    <form method="post" action="/avisos"><input type="hidden" name="t" value="${esc(token)}"><input type="hidden" name="tipo" value="TODOS"><input type="hidden" name="activo" value="${todosOff ? '1' : '0'}">
+      <button type="submit" style="background:#fff;color:#1e3a5f;border:1px solid #cbd5e1">${todosOff ? 'Activar todos' : 'Desactivar todos'}</button></form>
+    <p class="nota">Puedes cambiar esto cuando quieras con el enlace al pie de cualquier aviso. Los correos de acceso a tu cuenta no se pueden desactivar.</p>`);
+}
+
+module.exports = { ingresar, activar, cuenta, mensaje, avisos, esc };

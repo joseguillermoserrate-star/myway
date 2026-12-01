@@ -11,7 +11,7 @@
 
 const APP = {
   NOMBRE: 'MyWay',
-  VERSION: '3.7.0',
+  VERSION: '3.8.0',
   TZ: 'America/La_Paz',
   PROP_SPREADSHEET_ID: 'SPREADSHEET_ID',
   CACHE_SEG: 300, // 5 min para catálogos
@@ -428,6 +428,10 @@ const SCHEMA = {
       ['fecha', 'datetime'], ['email', 'string'], ['tabla', 'string'], ['registroId', 'string'],
       ['accion', 'string'], ['campo', 'string'], ['antes', 'string'], ['despues', 'string']
     ]
+  },
+  AvisosCorreo: {
+    key: 'email', prefix: null,
+    cols: [['email', 'string'], ['token', 'string'], ['silenciados', 'string'], ['actualizado', 'datetime']]
   },
   Notificaciones: {
     key: null, prefix: null, appendOnly: true,
