@@ -301,7 +301,8 @@ api:function(a,p){fetch('/api',{method:'POST',credentials:'same-origin',headers:
 .then(function(r){if(r.status===401){location.href='/ingresar';return new Promise(function(){})}if(r.status===428){location.href='/cuenta?primera=1';return new Promise(function(){})}return r.json()})
 .then(function(j){ok&&ok(j)}).catch(function(e){fail&&fail(e)})}}}window.google={script:{run:mk(null,null)}}})();
 document.addEventListener('DOMContentLoaded',function(){var t=document.querySelector('.topbar');if(!t)return;var a=document.createElement('a');a.className='link';a.href='/cuenta';a.textContent='Mi cuenta';
-a.style.cssText='color:inherit;text-decoration:none;font-size:14px;padding:6px 10px';var b=a.cloneNode();b.href='/salir';b.textContent='Salir';if(window.MYWAY_ADMIN){var x=a.cloneNode();x.href='/exportar.xlsx';x.textContent='Excel';x.title='Descargar toda la información en Excel';t.appendChild(x);}t.appendChild(a);t.appendChild(b);});</script>`;
+a.style.cssText='color:inherit;text-decoration:none;font-size:14px;padding:6px 10px';var av=document.createElement('a');av.href='/cuenta';av.className='av';av.title='Mi cuenta';av.setAttribute('aria-label','Mi cuenta');var im=new Image();im.alt='';im.onload=function(){av.textContent='';av.appendChild(im)};im.src='/avatar';
+var ini=function(){var n=(document.getElementById('tbUser')||{}).textContent||'';n=n.split('·')[0].trim();if(!n||av.querySelector('img'))return;av.textContent=n.split(' ').filter(Boolean).slice(0,2).map(function(w){return w.charAt(0)}).join('').toUpperCase()};var k=0,iv=setInterval(function(){ini();if(++k>20||av.textContent)clearInterval(iv)},400);t.appendChild(av);var b=a.cloneNode();b.href='/salir';b.textContent='Salir';if(window.MYWAY_ADMIN){var x=a.cloneNode();x.href='/exportar.xlsx';x.textContent='Excel';x.title='Descargar toda la información en Excel';t.appendChild(x);}t.appendChild(a);t.appendChild(b);});</script>`;
   function renderIndex() {
     const nombre = entorno.app.APP.NOMBRE, version = entorno.app.APP.VERSION;
     let h = fs.readFileSync(path.join(DIR_APP, 'Index.html'), 'utf8');
@@ -314,6 +315,38 @@ a.style.cssText='color:inherit;text-decoration:none;font-size:14px;padding:6px 1
   app.get('/', exigirSesion('pagina'), (req, res) => res.type('html').set('Cache-Control', 'no-store')
     .send(entorno.esAdmin(req.usuario) ? INDEX.replace('window.MYWAY_SERVER=true;', 'window.MYWAY_SERVER=true;window.MYWAY_ADMIN=true;') : INDEX));
 
+
+  // ---- Foto de perfil: JPEG de hasta 300 KB (el navegador la recorta y reduce antes de enviarla)
+  const dirAvatares = path.join(op.datos, 'avatares');
+  fs.mkdirSync(dirAvatares, { recursive: true });
+  const cambiosAvatar = new Map();
+  const archAvatar = email => path.join(dirAvatares, sha(String(email).toLowerCase()).substring(0, 40) + '.jpg');
+  app.post('/avatar', exigirSesion('api'), express.raw({ type: '*/*', limit: '300kb' }), (req, res) => {
+    if (req.headers['x-myway'] !== '1') return res.status(403).json({ ok: false, error: 'Solicitud no permitida.' });
+    const buf = req.body, ahora = Date.now(), uso = cambiosAvatar.get(req.usuario) || { desde: ahora, n: 0 };
+    if (ahora - uso.desde > 3600e3) { uso.desde = ahora; uso.n = 0; }
+    if (++uso.n > 10) { cambiosAvatar.set(req.usuario, uso); return res.status(429).json({ ok: false, error: 'Demasiados cambios de foto. Intenta en un rato.' }); }
+    cambiosAvatar.set(req.usuario, uso);
+    if (!Buffer.isBuffer(buf) || buf.length < 200 || buf[0] !== 0xFF || buf[1] !== 0xD8 || buf[2] !== 0xFF || buf[buf.length - 2] !== 0xFF || buf[buf.length - 1] !== 0xD9)
+      return res.status(400).json({ ok: false, error: 'La foto debe ser una imagen JPG válida de hasta 300 KB.' });
+    const destino = archAvatar(req.usuario), tmp = destino + '.' + crypto.randomBytes(4).toString('hex') + '.tmp';
+    fs.writeFileSync(tmp, buf); fs.renameSync(tmp, destino);
+    res.json({ ok: true });
+  });
+  app.post('/avatar/quitar', exigirSesion('api'), (req, res) => {
+    if (req.headers['x-myway'] !== '1') return res.status(403).json({ ok: false, error: 'Solicitud no permitida.' });
+    try { fs.unlinkSync(archAvatar(req.usuario)); } catch (e) { /* no tenía foto */ }
+    res.json({ ok: true });
+  });
+  // La ve cualquier persona que haya iniciado sesión (herramienta interna); sin parámetro devuelve la propia
+  app.get('/avatar', exigirSesion('api'), (req, res) => {
+    const de = req.query.u ? String(req.query.u).toLowerCase() : req.usuario;
+    if (de.length > 254 || !/^[^\s@\/\\]+@[^\s@\/\\]+$/.test(de)) return res.status(404).end();
+    const f = archAvatar(de);
+    if (!fs.existsSync(f)) return res.status(404).end();
+    res.set({ 'Content-Type': 'image/jpeg', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'private, max-age=300' });
+    res.sendFile(f);
+  });
 
   // ---- Respaldos: archivos adjuntos a actividades e historias
   const dirAdjuntos = path.join(op.datos, 'adjuntos');

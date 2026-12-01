@@ -114,3 +114,8 @@ Revisión de la experiencia tras las funciones nuevas:
 - Respaldos: tope de 40 subidas por hora y persona, y tope total de espacio (`MAX_ADJUNTOS_TOTAL_MB`, 5120 por defecto).
 - El mapa de intentos de ingreso se depura solo (no crece sin límite).
 - Pruebas: quien no es del proyecto no ve, agrega ni borra respaldos.
+
+## Foto de perfil y estilo nuevo (v3.10.0)
+- Barra superior clara, tarjetas más redondeadas y avatar con iniciales junto a «Mi cuenta».
+- Foto de perfil en «Mi cuenta»: JPG, PNG o WebP. El navegador la recorta en cuadrado a 256 px y la envía como JPG (esto elimina datos ocultos de la imagen). El servidor solo acepta JPG válido de hasta 300 KB, máximo 10 cambios por hora, la guarda con nombre derivado del correo en `/data/avatares` y la sirve sin ejecutarse, solo a personas con sesión iniciada.
+- Incluye `/data/avatares` en las copias del volumen junto con `/data/adjuntos`.
