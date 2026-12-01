@@ -144,8 +144,10 @@ Object.assign(ACCIONES_CONECTOR, {
     const p = proyectoScrumConector_(q.proyecto);
     const h = resolverHistoria_(p, q.historia);
     const resp = q.responsable != null ? resolverMiembro_(p, q.responsable) : undefined;
+    const resp2 = q.responsable2 != null ? (q.responsable2 === '' ? '' : resolverMiembro_(p, q.responsable2)) : undefined;
+    const prog = q.fecha_programada != null ? q.fecha_programada : undefined;
     if (q.accion === 'crear') {
-      apiSaveTarea_({ historiaId: h.id, descripcion: q.descripcion, responsableEmail: resp });
+      apiSaveTarea_({ historiaId: h.id, descripcion: q.descripcion, responsableEmail: resp, responsable2Email: resp2, fechaPlan: prog });
       return { mensaje: 'Tarea agregada a "' + h.titulo + '".' };
     }
     const tareas = Db.where('Tareas', { historiaId: h.id }).sort(function (a, b) { return a.creado < b.creado ? -1 : 1; });
@@ -157,7 +159,7 @@ Object.assign(ACCIONES_CONECTOR, {
       apiDeleteTarea_({ id: t.id });
       return { mensaje: 'Tarea "' + t.descripcion + '" eliminada.' };
     }
-    const datos = { id: t.id, historiaId: h.id, descripcion: q.descripcion || '', responsableEmail: resp };
+    const datos = { id: t.id, historiaId: h.id, descripcion: q.descripcion || '', responsableEmail: resp, responsable2Email: resp2, fechaPlan: prog };
     if (q.accion === 'completar') datos.hecha = true;
     if (q.accion === 'reabrir') datos.hecha = false;
     apiSaveTarea_(datos);

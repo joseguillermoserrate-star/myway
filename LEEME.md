@@ -74,5 +74,15 @@ npm test
 
 Requiere Node 22.5 o superior (usa `node:sqlite`). La lógica de la app está en `app/`, en los mismos archivos `.gs` y `.html` de la versión Apps Script. `runtime/` los ejecuta en el servidor.
 
+## Tareas, asignación y daily conectados (v3.7.0)
+
+El daily ahora se relaciona con las tareas y las historias del sprint:
+
+- **Tareas de la historia** (el Sprint Backlog): cada tarea tiene responsable, un **segundo responsable en paralelo** y una **fecha programada**.
+- **Pestaña Asignar** (Product Owner, Scrum Master o líder): por sprint, muestra la carga de cada persona y permite elegir responsable, segundo responsable y fecha de cada tarea, y agregar tareas nuevas. Cada persona solo puede tomar tareas para sí.
+- **Daily:** cada persona ve sus tareas del sprint y marca «Hice» (queda hecha en la historia) y «Haré» (las programadas para hoy o antes aparecen marcadas). El impedimento indica qué historia bloquea y esa historia se marca en el tablero.
+- **Ficha de la historia:** «Menciones en el daily» con quién hizo, hará o bloqueó cada tarea.
+- **Claude:** `gestionar_tarea` acepta `responsable2` y `fecha_programada`; `registrar_daily` acepta `tareas_hice`, `tareas_hare` y `historia_bloqueada`.
+
 ## Eliminar un proyecto (administrador)
 En **Configuración del proyecto → Eliminar proyecto…** el administrador puede borrar un proyecto con todo su historial (historias, sprints, actividades, línea base, daily, riesgos, costos). Hay que escribir el nombre exacto del proyecto para confirmar y no se puede deshacer. Desde Claude existe `eliminar_proyecto`, que pide `confirmar: true` después de que la persona lo confirme. Si solo se quiere ocultar, basta archivarlo.

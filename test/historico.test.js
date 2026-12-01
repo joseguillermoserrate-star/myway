@@ -179,6 +179,43 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   const dashC = await api('getDashboardScrum', { proyectoId: pc.id });
   assert.equal(tabC.sprint.diasRestantes, dashC.sprintActual.diasRestantes, tabC.sprint.diasRestantes + ' vs ' + dashC.sprintActual.diasRestantes); ok('tablero y dashboard muestran los mismos días restantes');
 
+  // =========================================================== Tareas, asignación y daily conectado
+  const ANA = 'ana@empresa.com';
+  await api('saveUsuario', { email: ANA, nombre: 'Ana Dos', rolGlobal: 'Usuario', activo: true });
+  await api('saveMiembro', { proyectoId: pc.id, email: ANA, rolProyecto: 'Equipo', dedicacionPct: 100 });
+  const comoAna = (accion, payload) => ctx.entorno.api(ANA, accion, payload);
+  const t1 = await api('saveTarea', { historiaId: hc.id, descripcion: 'Diseñar pantalla' });
+  const t2 = await api('saveTarea', { historiaId: hc.id, descripcion: 'Programar servicio' });
+  let asg = await api('getAsignaciones', { proyectoId: pc.id, sprintId: sc.id });
+  assert.equal(asg.sinAsignar, 2); ok('el panel Asignar cuenta las tareas sin responsable');
+  await falla('saveTarea', { historiaId: hc.id, id: t1.id, responsableEmail: 'otro@empresa.com' }, /no es parte del equipo/); ok('no se asigna a quien no es del equipo');
+  await falla('saveTarea', { historiaId: hc.id, id: t1.id, responsable2Email: ANA }, /responsable principal/); ok('el segundo responsable exige un principal');
+  await api('saveTarea', { historiaId: hc.id, id: t1.id, responsableEmail: DEV, responsable2Email: ANA, fechaPlan: hoy });
+  await api('saveTarea', { historiaId: hc.id, id: t2.id, responsableEmail: ANA });
+  asg = await api('getAsignaciones', { proyectoId: pc.id, sprintId: sc.id });
+  const cDev = asg.carga.find(x => x.email === DEV), cAna = asg.carga.find(x => x.email === ANA);
+  assert(cDev.abiertas === 1 && cAna.abiertas === 2 && asg.sinAsignar === 0); ok('dos personas trabajan una tarea en paralelo y la carga las cuenta a ambas');
+  const tareaAsig = asg.historias[0].tareas.find(x => x.id === t1.id);
+  assert(tareaAsig.responsable === 'Dev Uno' && tareaAsig.responsable2 === 'Ana Dos' && tareaAsig.fechaPlan === hoy); ok('la tarea guarda dos responsables y la fecha programada');
+  const rAna = comoAna('saveTarea', { historiaId: hc.id, id: t2.id, responsableEmail: DEV });
+  assert(!rAna.ok && /asignan tareas a otras personas/.test(rAna.error), JSON.stringify(rAna)); ok('quien no reparte el trabajo no asigna a otras personas');
+
+  // El daily se conecta con las tareas y la historia
+  const dAna = await comoAna('getDaily', { proyectoId: pc.id });
+  assert(dAna.ok && dAna.data.tareas.filter(x => x.mia).length === 2 && dAna.data.historias.length === 1, JSON.stringify(dAna).substring(0, 300)); ok('el daily lista las tareas del sprint de cada persona');
+  const regAna = comoAna('registrarDaily', { proyectoId: pc.id, tareasHice: [t2.id], tareasHare: [t1.id], tieneImpedimento: true, impedimento: 'Falta el acceso al servidor', historiaBloqueoId: hc.id });
+  assert(regAna.ok, JSON.stringify(regAna)); ok('el daily se registra solo con tareas, sin escribir texto');
+  const back = await api('getBacklog', { proyectoId: pc.id });
+  const hh = back.historias.find(x => x.id === hc.id);
+  assert(hh.tareas.find(x => x.id === t2.id).hecha === true && hh.tareas.find(x => x.id === t2.id).fechaHecha === hoy); ok('la tarea que dijo haber hecho queda hecha en la historia');
+  assert(hh.actividad.some(a => a.tipo === 'hice') && hh.actividad.some(a => a.tipo === 'hare') && hh.actividad.some(a => a.tipo === 'bloqueo')); ok('la historia muestra sus menciones en el daily');
+  const tabH = await api('getTablero', { proyectoId: pc.id });
+  assert(tabH.columnas.flatMap(c => c.historias).find(x => x.id === hc.id).bloqueada === true); ok('la historia bloqueada se marca en el tablero');
+  const impAbiertos = (comoAna('getDaily', { proyectoId: pc.id })).data.impedimentos;
+  assert(impAbiertos.length === 1 && /Historia adelantada/.test(impAbiertos[0].historia)); ok('el impedimento abierto indica qué historia bloquea');
+  const malo = comoAna('registrarDaily', { proyectoId: pc.id, hice: 'algo', tareasHare: ['TAR-NO-EXISTE'] });
+  assert(!malo.ok && /no pertenece a este proyecto/.test(malo.error)); ok('no acepta tareas de otro proyecto');
+
   // =========================================================== Eliminar proyecto (administrador)
   const pe = await proyecto({ tipo: 'SCRUM', nombre: 'Para borrar', fechaInicio: dia(-1), fechaFinPlan: dia(30), duracionSprintDias: 5 });
   await historia(pe.id, 'Una historia', 2);

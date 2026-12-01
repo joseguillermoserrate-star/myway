@@ -724,7 +724,7 @@
     const costos = pr.modCostos ? [['costos', 'Costos', true]] : [];
     const comunes = [['cierre', 'Cierre y lecciones', true], ['miembros', 'Equipo', true], ['config', 'Configuración', true]];
     if (pr.tipo === 'SCRUM') {
-      return [['dashboard', 'Dashboard'], ['tablero', 'Tablero'], ['backlog', 'Backlog'], ['sprints', 'Sprints'], ['daily', 'Daily'],
+      return [['dashboard', 'Dashboard'], ['tablero', 'Tablero'], ['backlog', 'Backlog'], ['sprints', 'Sprints'], ['asignar', 'Asignar'], ['daily', 'Daily'],
         ['eventos', 'Eventos'], ['lineaBase', 'Línea base y cambios'], control].concat(costos, comunes);
     }
     return [['dashboard', 'Dashboard'], ['cronograma', 'Cronograma'], ['avance', 'Reporte de avance'], ['lineaBase', 'Línea base y cambios'],

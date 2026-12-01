@@ -11,7 +11,7 @@
 
 const APP = {
   NOMBRE: 'MyWay',
-  VERSION: '3.6.0',
+  VERSION: '3.7.0',
   TZ: 'America/La_Paz',
   PROP_SPREADSHEET_ID: 'SPREADSHEET_ID',
   CACHE_SEG: 300, // 5 min para catálogos
@@ -226,7 +226,7 @@ const SCHEMA = {
       ['id', 'string'], ['historiaId', 'string'], ['proyectoId', 'string'],
       ['descripcion', 'string'], ['responsableEmail', 'string'], ['horasEstimadas', 'number'],
       ['horasRestantes', 'number'], ['hecha', 'bool'], ['creado', 'datetime'],
-      ['actualizado', 'datetime']
+      ['actualizado', 'datetime'], ['responsable2Email', 'string'], ['fechaPlan', 'date'], ['fechaHecha', 'date']
     ]
   },
   Sprints: {
@@ -262,7 +262,7 @@ const SCHEMA = {
       ['email', 'string'], ['hice', 'string'], ['hare', 'string'],
       ['tieneImpedimento', 'bool'], ['impedimento', 'string'], ['motivoId', 'string'],
       ['resuelto', 'bool'], ['creado', 'datetime'], ['tardio', 'bool'], ['incidenciaId', 'string'],
-      ['actualizado', 'datetime']
+      ['actualizado', 'datetime'], ['tareasHice', 'string'], ['tareasHare', 'string'], ['historiaBloqueoId', 'string']
     ]
   },
   MovimientosHistoria: {
