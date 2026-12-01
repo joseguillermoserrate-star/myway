@@ -179,6 +179,10 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   assert(del.eliminado.Historias === 1 && del.eliminado.Miembros >= 1, JSON.stringify(del.eliminado));
   assert(!(await api('listProyectos', {})).some(x => x.id === pe.id));
   assert.equal(ctx.entorno.ejecutar('', a => { a.Db._reset(); return a.Db.where('Historias', { proyectoId: pe.id }).length; }), 0); ok('el administrador elimina el proyecto con todo su historial');
+  const pa = await proyecto({ tipo: 'SCRUM', nombre: 'Archivado a borrar', fechaInicio: dia(-1), fechaFinPlan: dia(30), duracionSprintDias: 5 });
+  await api('saveProyecto', { proyecto: Object.assign({}, (await api('getProyecto', { id: pa.id })).proyecto, { estado: 'Archivado' }) });
+  await api('eliminarProyecto', { proyectoId: pa.id, nombreConfirmado: 'Archivado a borrar' });
+  assert(!(await api('listProyectos', { incluirArchivados: true })).some(x => x.id === pa.id)); ok('se puede eliminar un proyecto archivado');
   await api('saveUsuario', { email: 'otro@empresa.com', nombre: 'Otro', rolGlobal: 'Usuario', activo: true });
 
   console.log('\nHistórico: ' + n + ' pruebas OK');
