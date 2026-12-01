@@ -11,7 +11,7 @@
 
 const APP = {
   NOMBRE: 'MyWay',
-  VERSION: '3.6.0',
+  VERSION: '3.9.1',
   TZ: 'America/La_Paz',
   PROP_SPREADSHEET_ID: 'SPREADSHEET_ID',
   CACHE_SEG: 300, // 5 min para catálogos
@@ -226,7 +226,7 @@ const SCHEMA = {
       ['id', 'string'], ['historiaId', 'string'], ['proyectoId', 'string'],
       ['descripcion', 'string'], ['responsableEmail', 'string'], ['horasEstimadas', 'number'],
       ['horasRestantes', 'number'], ['hecha', 'bool'], ['creado', 'datetime'],
-      ['actualizado', 'datetime']
+      ['actualizado', 'datetime'], ['responsable2Email', 'string'], ['fechaPlan', 'date'], ['fechaHecha', 'date']
     ]
   },
   Sprints: {
@@ -262,7 +262,7 @@ const SCHEMA = {
       ['email', 'string'], ['hice', 'string'], ['hare', 'string'],
       ['tieneImpedimento', 'bool'], ['impedimento', 'string'], ['motivoId', 'string'],
       ['resuelto', 'bool'], ['creado', 'datetime'], ['tardio', 'bool'], ['incidenciaId', 'string'],
-      ['actualizado', 'datetime']
+      ['actualizado', 'datetime'], ['tareasHice', 'string'], ['tareasHare', 'string'], ['historiaBloqueoId', 'string']
     ]
   },
   MovimientosHistoria: {
@@ -308,7 +308,23 @@ const SCHEMA = {
       ['predecesoras', 'string'], ['avanceReal', 'number'], ['fechaInicioReal', 'date'],
       ['fechaFinReal', 'date'], ['estado', 'string'], ['origen', 'string'],
       ['orden', 'number'], ['creado', 'datetime'], ['actualizado', 'datetime'],
-      ['presupuesto', 'number']
+      ['presupuesto', 'number'], ['coResponsables', 'string']
+    ]
+  },
+  PendientesActividad: {
+    key: 'id', prefix: 'PEN',
+    cols: [
+      ['id', 'string'], ['actividadId', 'string'], ['proyectoId', 'string'], ['descripcion', 'string'],
+      ['responsableEmail', 'string'], ['hecha', 'bool'], ['fechaHecha', 'date'], ['orden', 'number'],
+      ['creado', 'datetime'], ['actualizado', 'datetime']
+    ]
+  },
+  Adjuntos: {
+    key: 'id', prefix: 'ADJ',
+    cols: [
+      ['id', 'string'], ['proyectoId', 'string'], ['itemTipo', 'string'], ['itemId', 'string'],
+      ['tipo', 'string'], ['nombre', 'string'], ['url', 'string'], ['archivo', 'string'],
+      ['mime', 'string'], ['tamano', 'number'], ['nota', 'string'], ['email', 'string'], ['creado', 'datetime']
     ]
   },
   AvanceActividades: {
@@ -428,6 +444,10 @@ const SCHEMA = {
       ['fecha', 'datetime'], ['email', 'string'], ['tabla', 'string'], ['registroId', 'string'],
       ['accion', 'string'], ['campo', 'string'], ['antes', 'string'], ['despues', 'string']
     ]
+  },
+  AvisosCorreo: {
+    key: 'email', prefix: null,
+    cols: [['email', 'string'], ['token', 'string'], ['silenciados', 'string'], ['actualizado', 'datetime']]
   },
   Notificaciones: {
     key: null, prefix: null, appendOnly: true,

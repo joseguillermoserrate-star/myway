@@ -44,6 +44,7 @@ const ACCIONES_SCRUM = {
   moverHistoria: apiMoverHistoria_,
   aceptarHistoria: apiAceptarHistoria_,
   getDaily: apiGetDaily_,
+  getAsignaciones: apiGetAsignaciones_,
   registrarDaily: apiRegistrarDaily_,
   marcarReunionDaily: apiMarcarReunionDaily_,
   resolverImpedimento: apiResolverImpedimento_,
@@ -187,9 +188,11 @@ function apiGetBacklog_(q) {
   Db.where('Tareas', { proyectoId: p.id }).forEach(function (t) { (tareas[t.historiaId] = tareas[t.historiaId] || []).push(t); });
   const yo = Auth.email();
   const puedeEditar = Auth.can(p.id, 'PLAN_EDITAR');
+  const actividad = actividadDaily_(p.id);
   const historias = historiasProyecto_(p.id).map(function (h) {
-    const ts = tareas[h.id] || [];
+    const ts = (tareas[h.id] || []).map(tareaConNombres_);
     return Object.assign({}, h, {
+      actividad: actividad[h.id] || [], puedeAsignar: puedeAsignar_(p.id),
       dor: estadoDoR_(h), epica: (eMap[h.epicaId] || {}).nombre || '', sprint: nombreSprint_(sMap[h.sprintId]),
       sprintEstado: (sMap[h.sprintId] || {}).estado || '', responsable: nombreUsuario_(h.responsableEmail),
       tareas: ts, tareasHechas: ts.filter(function (t) { return t.hecha; }).length,
@@ -328,6 +331,7 @@ function apiDeleteHistoria_(q) {
   if (Db.where('LineaBaseDetalle', { itemId: h.id }).length) throw new Error('La historia forma parte de una línea base y no se puede eliminar.');
   return Db.tx(function (tx) {
     Db.where('Tareas', { historiaId: h.id }).forEach(function (t) { tx.remove('Tareas', t.id); });
+    Db.where('Adjuntos', { itemId: h.id }).forEach(function (x) { tx.remove('Adjuntos', x.id); });
     tx.remove('Historias', h.id);
     return true;
   });
@@ -354,20 +358,83 @@ function puedeTrabajarHistoria_(h) {
   return !r || r === Auth.email();
 }
 
+/** Tarea con los nombres de sus responsables (para pantallas). */
+function tareaConNombres_(t) {
+  return Object.assign({}, t, { responsable: t.responsableEmail ? nombreUsuario_(t.responsableEmail) : '', responsable2: t.responsable2Email ? nombreUsuario_(t.responsable2Email) : '' });
+}
+
+function idsDaily_(v) {
+  const a = Array.isArray(v) ? v : String(v == null ? '' : v).split(',');
+  const out = [];
+  a.forEach(function (x) { const id = String(x || '').trim(); if (id && out.indexOf(id) < 0) out.push(id); });
+  return out;
+}
+
+/** Qué dijo el daily de cada historia: tareas que se hicieron o se harán, y bloqueos. { historiaId: [ {fecha, usuario, tipo, tarea} ] } */
+function actividadDaily_(pid) {
+  const tareas = {};
+  Db.where('Tareas', { proyectoId: pid }).forEach(function (t) { tareas[t.id] = t; });
+  const out = {};
+  const add = function (hid, x) { (out[hid] = out[hid] || []).push(x); };
+  Db.where('Daily', { proyectoId: pid }).sort(function (a, b) { return a.fecha < b.fecha ? 1 : -1; }).forEach(function (d) {
+    const usuario = nombreUsuario_(d.email);
+    idsDaily_(d.tareasHice).forEach(function (id) { const t = tareas[id]; if (t) add(t.historiaId, { fecha: d.fecha, usuario: usuario, tipo: 'hice', tarea: t.descripcion }); });
+    idsDaily_(d.tareasHare).forEach(function (id) { const t = tareas[id]; if (t) add(t.historiaId, { fecha: d.fecha, usuario: usuario, tipo: 'hare', tarea: t.descripcion }); });
+    if (d.tieneImpedimento && d.historiaBloqueoId) add(d.historiaBloqueoId, { fecha: d.fecha, usuario: usuario, tipo: 'bloqueo', tarea: d.impedimento, resuelto: !!d.resuelto });
+  });
+  Object.keys(out).forEach(function (k) { out[k] = out[k].slice(0, 15); });
+  return out;
+}
+
+/** Correos de las personas activas del equipo del proyecto. */
+function equipoActivo_(pid) {
+  return Db.where('Miembros', { proyectoId: pid }).filter(function (m) { return m.activo; })
+    .map(function (m) { return String(m.email).toLowerCase(); });
+}
+
+/** Quien reparte el trabajo (Product Owner, líder, Scrum Master). */
+function puedeAsignar_(pid) {
+  return Auth.can(pid, 'AVANCE_TODOS') || Auth.can(pid, 'PLAN_EDITAR') || Auth.can(pid, 'SPRINT_GESTIONAR');
+}
+
 function apiSaveTarea_(q) {
   const h = Db.get('Historias', requerido_(q.historiaId, 'historia'));
   if (!h) throw new Error('Historia no encontrada.');
   Auth.requireView(h.proyectoId);
   if (Auth.cerrado(h.proyectoId)) Auth.require(h.proyectoId, 'PLAN_EDITAR');
-  if (!puedeTrabajarHistoria_(h)) throw new Error('Solo el responsable de la historia (o quien gestiona el avance) puede editar sus tareas.');
+  if (!puedeTrabajarHistoria_(h) && !puedeAsignar_(h.proyectoId)) throw new Error('Solo el responsable de la historia (o quien gestiona el avance) puede editar sus tareas.');
   const datos = { descripcion: txt_(q.descripcion, 300) };
-  if (q.hecha !== undefined) datos.hecha = q.hecha === true || q.hecha === 'true';
-  if (q.responsableEmail !== undefined) datos.responsableEmail = txt_(q.responsableEmail, 150).toLowerCase();
+  const hoy = hoy_();
+  if (q.hecha !== undefined) {
+    datos.hecha = q.hecha === true || q.hecha === 'true';
+    datos.fechaHecha = datos.hecha ? hoy : '';
+  }
+  const equipo = equipoActivo_(h.proyectoId);
+  ['responsableEmail', 'responsable2Email'].forEach(function (k) {
+    if (q[k] === undefined) return;
+    const e = txt_(q[k], 150).toLowerCase();
+    if (e && equipo.indexOf(e) < 0) throw new Error(e + ' no es parte del equipo de este proyecto.');
+    datos[k] = e;
+  });
+  if (datos.responsableEmail === undefined && datos.responsable2Email) {
+    const t0 = q.id ? Db.get('Tareas', q.id) : null;
+    if (!(t0 && t0.responsableEmail)) throw new Error('Primero elige el responsable principal y luego el segundo.');
+  }
+  if (datos.responsableEmail && datos.responsable2Email && datos.responsableEmail === datos.responsable2Email) datos.responsable2Email = '';
+  if (q.fechaPlan !== undefined) datos.fechaPlan = Validar.fecha(q.fechaPlan, 'Fecha programada', false);
+  // Asignar a otras personas lo hace quien reparte el trabajo; cada quien puede tomar una tarea para sí
+  const reparte = puedeAsignar_(h.proyectoId);
+  if (!reparte) {
+    ['responsableEmail', 'responsable2Email'].forEach(function (k) {
+      if (datos[k] && datos[k] !== Auth.email()) throw new Error('Solo el Product Owner, el Scrum Master o el líder asignan tareas a otras personas.');
+    });
+  }
   return Db.tx(function (tx) {
     if (q.id) {
       const t = Db.get('Tareas', q.id);
       if (!t || t.historiaId !== h.id) throw new Error('Tarea no encontrada.');
       if (!datos.descripcion) delete datos.descripcion;
+      if (datos.responsableEmail === '' && t.responsable2Email && datos.responsable2Email === undefined) datos.responsable2Email = '';
       return tx.update('Tareas', t.id, datos);
     }
     if (datos.descripcion.length < 2) throw new Error('Describe la tarea.');
@@ -381,7 +448,7 @@ function apiDeleteTarea_(q) {
   const h = Db.get('Historias', t.historiaId);
   Auth.requireView(h.proyectoId);
   if (Auth.cerrado(h.proyectoId)) Auth.require(h.proyectoId, 'PLAN_EDITAR');
-  if (!puedeTrabajarHistoria_(h)) throw new Error('No tienes permiso para editar esta historia.');
+  if (!puedeTrabajarHistoria_(h) && !puedeAsignar_(h.proyectoId)) throw new Error('No tienes permiso para editar esta historia.');
   return Db.tx(function (tx) { tx.remove('Tareas', t.id); return true; });
 }
 
@@ -756,7 +823,13 @@ function apiGetTablero_(q) {
   const tareas = {};
   Db.where('Tareas', { proyectoId: p.id }).forEach(function (t) { (tareas[t.historiaId] = tareas[t.historiaId] || []).push(t); });
   const impedidos = {};
-  Db.where('Daily', { proyectoId: p.id }).forEach(function (d) { if (d.tieneImpedimento && !d.resuelto) impedidos[String(d.email).toLowerCase()] = d.impedimento; });
+  const bloqueos = {};
+  Db.where('Daily', { proyectoId: p.id }).forEach(function (d) {
+    if (d.tieneImpedimento && !d.resuelto) {
+      impedidos[String(d.email).toLowerCase()] = d.impedimento;
+      if (d.historiaBloqueoId) bloqueos[d.historiaBloqueoId] = d.impedimento;
+    }
+  });
   const lb = {};
   if (p.lineaBaseVigente) detalleLB_(p.lineaBaseVigente).forEach(function (d) { lb[d.itemId] = d; });
   const yo = Auth.email();
@@ -770,7 +843,8 @@ function apiGetTablero_(q) {
       diasEnEstado: Math.max(0, diasEntre_(desde, hoy, cal)), vencida: h.estado !== ESTADO_HECHO && compromiso && compromiso < hoy,
       fechaFinPlan: compromiso, vecesArrastrada: h.vecesArrastrada, observacion: h.observacion, actualizado: h.actualizado || h.creado,
       aceptada: !!h.aceptada, fechaEjecutado: h.fechaEjecutado,
-      impedimento: h.responsableEmail ? impedidos[String(h.responsableEmail).toLowerCase()] || '' : '',
+      impedimento: bloqueos[h.id] || (h.responsableEmail ? impedidos[String(h.responsableEmail).toLowerCase()] || '' : ''),
+      bloqueada: !!bloqueos[h.id],
       puedeMover: puedeTrabajarHistoria_(h) && s.estado === 'Activo' && !Auth.cerrado(p.id), mia: String(h.responsableEmail).toLowerCase() === yo
     };
   });
@@ -929,20 +1003,72 @@ function apiGetDaily_(q) {
   });
   const mio = idx[yo + '|' + hoy] || null;
   const enSprint = registros.filter(function (r) { return r.sprintId === s.id; });
+  // Tareas del sprint (Sprint Backlog): lo que cada persona puede marcar como hecho o planear en su daily
+  const hsSprint = historiasProyecto_(p.id).filter(function (h) { return h.sprintId === s.id; });
+  const hMap = {};
+  hsSprint.forEach(function (h) { hMap[h.id] = h; });
+  const tareasSprint = Db.where('Tareas', { proyectoId: p.id }).filter(function (t) { return hMap[t.historiaId]; }).map(function (t) {
+    const h = hMap[t.historiaId];
+    return { id: t.id, descripcion: t.descripcion, hecha: !!t.hecha, historiaId: h.id, historia: (h.codigo ? h.codigo + ' · ' : '') + h.titulo,
+      responsableEmail: String(t.responsableEmail || '').toLowerCase(), responsable2Email: String(t.responsable2Email || '').toLowerCase(),
+      responsable: t.responsableEmail ? nombreUsuario_(t.responsableEmail) : '', fechaPlan: t.fechaPlan || '',
+      mia: String(t.responsableEmail || '').toLowerCase() === yo || String(t.responsable2Email || '').toLowerCase() === yo };
+  });
+  const nombreTarea = {};
+  tareasSprint.forEach(function (t) { nombreTarea[t.id] = t.descripcion; });
+  const lista = function (v) { return idsDaily_(v).map(function (id) { return { id: id, descripcion: nombreTarea[id] || (Db.get('Tareas', id) || {}).descripcion || '' }; }).filter(function (x) { return x.descripcion; }); };
   return Object.assign(base, {
     sprint: Object.assign({}, s, { nombre: nombreSprint_(s), inicioEfectivo: inicioSprint_(s) }), dias: dias,
     reuniones: dias.map(function (d) { return { fecha: d, realizado: reuniones[d] === undefined ? null : !!reuniones[d] }; }),
-    filas: filas, mio: mio,
+    filas: filas, mio: mio ? Object.assign({}, mio, { tareasHice: idsDaily_(mio.tareasHice), tareasHare: idsDaily_(mio.tareasHare) }) : null,
+    tareas: tareasSprint,
+    historias: hsSprint.map(function (h) { return { id: h.id, titulo: (h.codigo ? h.codigo + ' · ' : '') + h.titulo }; }),
     historial: enSprint.filter(function (r) { return q.fecha ? r.fecha === q.fecha : r.fecha === (dias.indexOf(hoy) >= 0 ? hoy : dias[dias.length - 1]); })
-      .map(function (r) { return Object.assign({}, r, { usuario: nombreUsuario_(r.email) }); }),
+      .map(function (r) { return Object.assign({}, r, { usuario: nombreUsuario_(r.email), tareasHice: lista(r.tareasHice), tareasHare: lista(r.tareasHare),
+        historiaBloqueo: r.historiaBloqueoId ? ((Db.get('Historias', r.historiaBloqueoId) || {}).titulo || '') : '' }); }),
     impedimentos: registros.filter(function (r) { return r.tieneImpedimento && !r.resuelto; }).sort(function (a, b) { return a.fecha < b.fecha ? -1 : 1; })
       .map(function (r) { return { id: r.id, fecha: r.fecha, usuario: nombreUsuario_(r.email), impedimento: r.impedimento, incidenciaId: r.incidenciaId,
-        motivo: r.motivoId ? (Db.get('Motivos', r.motivoId) || {}).motivo : '', dias: diasEntre_(r.fecha, hoy, cal) }; }),
+        motivo: r.motivoId ? (Db.get('Motivos', r.motivoId) || {}).motivo : '', dias: diasEntre_(r.fecha, hoy, cal),
+        historia: r.historiaBloqueoId ? ((Db.get('Historias', r.historiaBloqueoId) || {}).titulo || '') : '' }; }),
     cumplimiento: (function () {
       const v = filas.filter(function (f) { return f.cumplimiento != null; });
       return v.length ? Calc.round(v.reduce(function (a, f) { return a + f.cumplimiento; }, 0) / v.length, 3) : null;
     })()
   });
+}
+
+/** Panel de asignación del sprint: quién tiene qué, con la carga de cada persona. */
+function apiGetAsignaciones_(q) {
+  const p = proyectoScrum_(q.proyectoId);
+  Auth.requireView(p.id);
+  const sprints = sprintsProyecto_(p.id).filter(function (s) { return s.estado !== 'Cerrado'; });
+  const s = q.sprintId ? sprintsProyecto_(p.id).filter(function (x) { return x.id === q.sprintId; })[0] : (sprintActivo_(p.id) || sprints[0]);
+  const equipo = Db.where('Miembros', { proyectoId: p.id }).filter(function (m) { return m.activo; })
+    .map(function (m) { return { email: String(m.email).toLowerCase(), nombre: nombreUsuario_(m.email), rol: m.rol }; });
+  const base = {
+    sprints: sprintsProyecto_(p.id).map(function (x) { return { id: x.id, nombre: nombreSprint_(x), estado: x.estado }; }),
+    equipo: equipo, puedeAsignar: puedeAsignar_(p.id) && !Auth.cerrado(p.id), hoy: hoy_()
+  };
+  if (!s) return Object.assign(base, { sprint: null, historias: [], carga: [] });
+  const tareas = {};
+  Db.where('Tareas', { proyectoId: p.id }).forEach(function (t) { (tareas[t.historiaId] = tareas[t.historiaId] || []).push(tareaConNombres_(t)); });
+  const historias = historiasProyecto_(p.id).filter(function (h) { return h.sprintId === s.id; }).map(function (h) {
+    return { id: h.id, codigo: h.codigo, titulo: h.titulo, puntos: h.puntos, estado: h.estado, responsableEmail: String(h.responsableEmail || '').toLowerCase(),
+      tareas: tareas[h.id] || [] };
+  });
+  const carga = equipo.map(function (m) {
+    let abiertas = 0, hechas = 0, historiasResp = 0, puntos = 0;
+    historias.forEach(function (h) {
+      if (h.responsableEmail === m.email) { historiasResp++; puntos += Number(h.puntos) || 0; }
+      h.tareas.forEach(function (t) {
+        if (String(t.responsableEmail).toLowerCase() === m.email || String(t.responsable2Email).toLowerCase() === m.email) { if (t.hecha) hechas++; else abiertas++; }
+      });
+    });
+    return { email: m.email, nombre: m.nombre, abiertas: abiertas, hechas: hechas, historias: historiasResp, puntos: puntos };
+  });
+  const sinAsignar = historias.reduce(function (a, h) { return a + h.tareas.filter(function (t) { return !t.responsableEmail && !t.hecha; }).length; }, 0);
+  return Object.assign(base, { sprint: { id: s.id, nombre: nombreSprint_(s), estado: s.estado, fechaInicio: inicioSprint_(s), fechaFin: s.fechaFin },
+    historias: historias, carga: carga, sinAsignar: sinAsignar });
 }
 
 function apiRegistrarDaily_(q) {
@@ -967,14 +1093,32 @@ function apiRegistrarDaily_(q) {
     hice: txt_(q.hice, 1000), hare: txt_(q.hare, 1000), tieneImpedimento: q.tieneImpedimento === true || q.tieneImpedimento === 'true',
     impedimento: txt_(q.impedimento, 1000), motivoId: txt_(q.motivoId, 20)
   };
-  if (datos.hice.length < 3 && datos.hare.length < 3) throw new Error('Cuenta brevemente qué hiciste o qué harás.');
+  const idsHice = idsDaily_(q.tareasHice), idsHare = idsDaily_(q.tareasHare);
+  const tareasPlan = {};
+  idsHice.concat(idsHare).forEach(function (id) {
+    const t = Db.get('Tareas', id);
+    if (!t || t.proyectoId !== p.id) throw new Error('Una de las tareas elegidas no pertenece a este proyecto.');
+    tareasPlan[id] = t;
+  });
+  datos.tareasHice = idsHice.join(',');
+  datos.tareasHare = idsHare.join(',');
+  datos.historiaBloqueoId = txt_(q.historiaBloqueoId, 20);
+  if (datos.historiaBloqueoId) {
+    const hb = Db.get('Historias', datos.historiaBloqueoId);
+    if (!hb || hb.proyectoId !== p.id) throw new Error('La historia indicada como bloqueada no pertenece a este proyecto.');
+  }
+  if (datos.hice.length < 3 && datos.hare.length < 3 && !idsHice.length && !idsHare.length) throw new Error('Cuenta brevemente qué hiciste o qué harás, o elige tus tareas.');
   if (datos.tieneImpedimento && datos.impedimento.length < 5) throw new Error('Describe el impedimento para que el Scrum Master pueda ayudarte.');
-  if (!datos.tieneImpedimento) { datos.impedimento = ''; datos.motivoId = ''; }
+  if (!datos.tieneImpedimento) { datos.impedimento = ''; datos.motivoId = ''; datos.historiaBloqueoId = ''; }
   if (datos.motivoId && !Db.get('Motivos', datos.motivoId)) throw new Error('Motivo inválido.');
   const yo = Auth.email();
   const existente = Db.where('Daily', { proyectoId: p.id, fecha: fecha }).filter(function (r) { return String(r.email).toLowerCase() === yo; })[0];
   const nuevoImp = datos.tieneImpedimento && !(existente && existente.tieneImpedimento && existente.impedimento === datos.impedimento);
   const r = Db.tx(function (tx) {
+    // Las tareas que la persona dice haber hecho quedan marcadas como hechas en la historia
+    idsHice.forEach(function (id) {
+      if (!tareasPlan[id].hecha) tx.update('Tareas', id, { hecha: true, fechaHecha: fecha });
+    });
     if (existente) {
       if (!datos.tieneImpedimento) datos.resuelto = false;
       return tx.update('Daily', existente.id, datos);
@@ -1548,11 +1692,22 @@ function faltantesDaily_() {
 
 function enviarCorreo_(tipo, destinatarios, asunto, cuerpo) {
   if (!destinatarios.length) return;
+  // Cada persona decide si recibe este aviso; lleva su propio enlace para activarlo o desactivarlo
+  const quienes = destinatarios.filter(function (e) { return avisoActivo_(e, tipo); });
+  if (!quienes.length) return;
   let estado = 'ENVIADO';
-  try {
-    MailApp.sendEmail({ to: destinatarios.join(','), subject: asunto, htmlBody: cuerpo, name: APP.NOMBRE });
-  } catch (e) { estado = 'ERROR: ' + String(e.message || e).substring(0, 200); }
-  Db.tx(function (tx) { tx.append('Notificaciones', { fecha: new Date(), tipo: tipo, destinatarios: destinatarios.join(','), asunto: asunto, estado: estado }); });
+  const base = urlApp_();
+  quienes.forEach(function (e) {
+    try {
+      const o = { to: e, subject: asunto, htmlBody: cuerpo + pieAvisos_(e, tipo), name: APP.NOMBRE };
+      if (base && TIPOS_AVISO[tipo]) {
+        const f = filaAvisos_(e, true);
+        o.headers = { 'List-Unsubscribe': '<' + base + '/avisos/baja?t=' + f.token + '&tipo=' + tipo + '>', 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' };
+      }
+      MailApp.sendEmail(o);
+    } catch (err) { estado = 'ERROR: ' + String(err.message || err).substring(0, 200); }
+  });
+  Db.tx(function (tx) { tx.append('Notificaciones', { fecha: new Date(), tipo: tipo, destinatarios: quienes.join(','), asunto: asunto, estado: estado }); });
 }
 
 function urlApp_() {

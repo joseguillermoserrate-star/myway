@@ -35,7 +35,8 @@ const CFG = {
     pass: process.env.SMTP_PASS || '', from: process.env.SMTP_FROM || process.env.SMTP_USER || ''
   } : null,
   tz: 'America/La_Paz',
-  diasRespaldo: Number(process.env.BACKUP_DAYS) || 14
+  diasRespaldo: Number(process.env.BACKUP_DAYS) || 14,
+  maxAdjuntoMB: Number(process.env.MAX_ADJUNTO_MB) || 25
 };
 const DIR_APP = path.join(__dirname, 'app');
 const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -47,7 +48,7 @@ if (CFG.smtp) {
   const nodemailer = require('nodemailer');
   const t = nodemailer.createTransport({ host: CFG.smtp.host, port: CFG.smtp.port, secure: CFG.smtp.port === 465,
     auth: CFG.smtp.user ? { user: CFG.smtp.user, pass: CFG.smtp.pass } : undefined });
-  enviarCorreo = o => t.sendMail({ from: `MyWay <${CFG.smtp.from}>`, to: o.to, subject: o.subject, html: o.htmlBody, text: o.body })
+  enviarCorreo = o => t.sendMail({ from: `MyWay <${CFG.smtp.from}>`, to: o.to, subject: o.subject, html: o.htmlBody, text: o.body, headers: o.headers })
     .catch(e => console.error('Correo no enviado a', o.to, '-', e.message));
 }
 
@@ -220,8 +221,35 @@ function crearApp(ctx) {
     res.redirect('/');
   });
 
+  // ---------------------------------------------------------- avisos por correo (enlace personal, sin sesión)
+  const avisosDe = (t) => ctx.entorno.ejecutar('', a => a.avisosPorToken(t));
+  const cambiarAviso = (t, tipo, activo) => ctx.entorno.ejecutar('', a => a.avisosCambiar(t, tipo, activo));
+  const sinAvisos = res => res.status(404).type('html').send(paginas.mensaje('Enlace no válido', 'Este enlace de avisos no existe. Usa el que viene al pie de un correo de MyWay.'));
+  app.get('/avisos', (req, res) => {
+    const d = avisosDe(req.query.t);
+    if (!d) return sinAvisos(res);
+    res.type('html').send(paginas.avisos({ token: req.query.t, datos: d, tipo: req.query.tipo }));
+  });
+  app.post('/avisos', form, (req, res) => {
+    const activo = req.body.activo === '1';
+    const d = cambiarAviso(req.body.t, req.body.tipo, activo);
+    if (!d) return sinAvisos(res);
+    const nombre = (d.items.find(i => i.tipo === req.body.tipo) || {}).nombre;
+    res.type('html').send(paginas.avisos({ token: req.body.t, datos: d, tipo: req.body.tipo,
+      aviso: req.body.tipo === 'TODOS' ? (activo ? 'Activaste todos los avisos.' : 'Desactivaste todos los avisos.') : (nombre ? (activo ? 'Volverás a recibir: ' : 'Dejarás de recibir: ') + nombre + '.' : '') }));
+  });
+  // Baja con un clic desde el botón «Cancelar suscripción» del programa de correo (RFC 8058)
+  app.post('/avisos/baja', form, (req, res) => {
+    const d = cambiarAviso(req.query.t, req.query.tipo, false);
+    if (!d) return res.status(404).end();
+    res.status(200).end();
+  });
+  // Quien abre el enlace desde un navegador (GET) ve la página para decidir
+  app.get('/avisos/baja', (req, res) => res.redirect('/avisos?t=' + encodeURIComponent(req.query.t || '') + '&tipo=' + encodeURIComponent(req.query.tipo || '')));
+
   app.get('/cuenta', exigirSesion('pagina'), (req, res) => {
-    res.type('html').send(paginas.cuenta({ email: req.usuario, primera: !!req.query.primera }));
+    const enlaceAvisos = req.query.primera ? '' : ctx.entorno.ejecutar(req.usuario, a => a.enlaceAvisos_(req.usuario, '')).replace(/^https?:\/\/[^/]+/, '');
+    res.type('html').send(paginas.cuenta({ email: req.usuario, primera: !!req.query.primera, enlaceAvisos }));
   });
   app.post('/cuenta', form, exigirSesion('pagina'), (req, res) => {
     const primera = !!(db.prepare('SELECT debe_cambiar FROM credenciales WHERE email = ?').get(req.usuario) || {}).debe_cambiar;
@@ -282,6 +310,61 @@ a.style.cssText='color:inherit;text-decoration:none;font-size:14px;padding:6px 1
   app.get('/', exigirSesion('pagina'), (req, res) => res.type('html').set('Cache-Control', 'no-store')
     .send(entorno.esAdmin(req.usuario) ? INDEX.replace('window.MYWAY_SERVER=true;', 'window.MYWAY_SERVER=true;window.MYWAY_ADMIN=true;') : INDEX));
 
+
+  // ---- Respaldos: archivos adjuntos a actividades e historias
+  const dirAdjuntos = path.join(op.datos, 'adjuntos');
+  fs.mkdirSync(dirAdjuntos, { recursive: true });
+  const MIME_SEGURO = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i;
+
+  const firmaOk = (ext, b) => {
+    const h = (...x) => x.every((v, i) => b[i] === v);
+    if (ext === 'pdf') return h(0x25, 0x50, 0x44, 0x46);
+    if (['png'].includes(ext)) return h(0x89, 0x50, 0x4e, 0x47);
+    if (['jpg', 'jpeg'].includes(ext)) return h(0xff, 0xd8, 0xff);
+    if (ext === 'gif') return h(0x47, 0x49, 0x46);
+    if (['docx', 'xlsx', 'xlsm', 'pptx', 'zip', 'odt', 'ods'].includes(ext)) return h(0x50, 0x4b);
+    return true;
+  };
+
+  app.post('/adjuntos/subir', exigirSesion('api'), express.raw({ type: '*/*', limit: op.maxAdjuntoMB * 1024 * 1024 }), (req, res) => {
+    if (req.headers['x-myway'] !== '1') return res.status(403).json({ ok: false, error: 'Solicitud no permitida.' });
+    try {
+      const d = JSON.parse(decodeURIComponent(String(req.headers['x-adjunto'] || '{}')));
+      const buf = req.body;
+      if (!Buffer.isBuffer(buf) || !buf.length) throw new Error('El archivo llegó vacío.');
+      const nombre = String(d.nombre || '').replace(/[\\/\0]/g, '_').slice(0, 150);
+      const ext = (nombre.toLowerCase().match(/\.([a-z0-9]{1,5})$/) || [])[1] || '';
+      const prep = entorno.api(req.usuario, 'prepararArchivo', { proyectoId: d.proyectoId, itemTipo: d.itemTipo, itemId: d.itemId, nombre });
+      if (!prep.ok) return res.json(prep);
+      if (!firmaOk(ext, buf)) throw new Error('El contenido no corresponde a la extensión .' + ext + '.');
+      const guardado = crypto.randomBytes(16).toString('hex') + '.' + ext;
+      fs.writeFileSync(path.join(dirAdjuntos, guardado), buf, { flag: 'wx' });
+      const mime = MIME_SEGURO.test(String(d.mime || '')) ? String(d.mime) : 'application/octet-stream';
+      const r = entorno.api(req.usuario, 'registrarArchivo', { proyectoId: d.proyectoId, itemTipo: d.itemTipo, itemId: d.itemId, nombre, nota: d.nota,
+        archivo: guardado, mime, tamano: buf.length });
+      if (!r.ok) { try { fs.unlinkSync(path.join(dirAdjuntos, guardado)); } catch (e) {} }
+      res.json(r);
+    } catch (e) { res.json({ ok: false, error: e.message }); }
+  });
+
+  app.get('/adjuntos/:id', exigirSesion('pagina'), (req, res) => {
+    const r = entorno.api(req.usuario, 'verAdjunto', { id: req.params.id });
+    if (!r.ok) return res.status(404).send(r.error);
+    if (r.data.tipo === 'ENLACE') return res.redirect(r.data.url);
+    const f = path.join(dirAdjuntos, path.basename(r.data.archivo || ''));
+    if (!r.data.archivo || !fs.existsSync(f)) return res.status(404).send('El archivo ya no está en el servidor.');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.download(f, r.data.nombre);
+  });
+
+  app.post('/adjuntos/:id/quitar', exigirSesion('api'), express.json({ limit: '10kb' }), (req, res) => {
+    if (req.headers['x-myway'] !== '1') return res.status(403).json({ ok: false, error: 'Solicitud no permitida.' });
+    const r = entorno.api(req.usuario, 'eliminarAdjunto', { id: req.params.id });
+    if (r.ok && r.data.archivo) { try { fs.unlinkSync(path.join(dirAdjuntos, path.basename(r.data.archivo))); } catch (e) {} }
+    res.json(r.ok ? { ok: true, data: { quitado: true } } : r);
+  });
+
   // RPC: el mismo api(accion, payload) de Apps Script
   app.post('/api', express.json({ limit: '5mb' }), exigirSesion('api'), (req, res) => {
     const origen = req.headers.origin;
@@ -297,6 +380,13 @@ a.style.cssText='color:inherit;text-decoration:none;font-size:14px;padding:6px 1
   });
 
   const ACCIONES_SERVIDOR = {
+    /** Limpieza de respaldos de un proyecto cerrado (administrador): borra registros y archivos. */
+    limpiarAdjuntosProyecto(email, q) {
+      const r = entorno.api(email, 'limpiarAdjuntosProyecto', q);
+      if (!r.ok) throw new Error(r.error);
+      r.data.archivos.forEach(f => { try { fs.unlinkSync(path.join(dirAdjuntos, path.basename(f))); } catch (e) { /* ya no estaba */ } });
+      return { quitados: r.data.quitados };
+    },
     /** Enlace de un solo uso para crear o restablecer la contraseña de un usuario (solo administradores). */
     authEnlaceAcceso(email, q) {
       if (!entorno.esAdmin(email)) throw new Error('Solo los administradores generan enlaces de acceso.');
@@ -383,7 +473,8 @@ function tareasPendientes(ctx, ahora) {
     ['recordatorio', horas.rec, () => entorno.ejecutar('', a => a.recordatorioDaily())],
     ['avisoSM', horas.sm, () => entorno.ejecutar('', a => a.avisoDailySM())],
     ['acuerdos', horas.acu, () => entorno.ejecutar('', a => a.avisoAcuerdos())],
-    ['respaldo', 2, () => respaldar(ctx, t.fecha)]
+    ['respaldo', 2, () => respaldar(ctx, t.fecha)],
+    ['limpiezaAdjuntos', 3, () => limpiarAdjuntos(ctx)]
   ];
   const hechas = [];
   tareas.forEach(([nombre, hora, fn]) => {
@@ -394,6 +485,20 @@ function tareasPendientes(ctx, ahora) {
     }
   });
   return hechas;
+}
+
+/** Borra archivos de /adjuntos que ya no tienen registro (respaldo o proyecto eliminado). */
+function limpiarAdjuntos(ctx) {
+  const dir = path.join(ctx.op.datos, 'adjuntos');
+  if (!fs.existsSync(dir)) return 0;
+  const vigentes = new Set(ctx.entorno.ejecutar('', a => a.archivosAdjuntosVigentes()));
+  const limite = Date.now() - 24 * 3600 * 1000; // no toca archivos recién subidos
+  let n = 0;
+  fs.readdirSync(dir).forEach(f => {
+    const ruta = path.join(dir, f);
+    if (!vigentes.has(f) && fs.statSync(ruta).mtimeMs < limite) { fs.unlinkSync(ruta); n++; }
+  });
+  return n;
 }
 
 function respaldar(ctx, fecha) {
@@ -413,4 +518,4 @@ if (require.main === module) {
   process.on('SIGTERM', cerrar); process.on('SIGINT', cerrar);
 }
 
-module.exports = { iniciar, crearApp, tareasPendientes, guardarClave };
+module.exports = { iniciar, crearApp, tareasPendientes, guardarClave, limpiarAdjuntos };

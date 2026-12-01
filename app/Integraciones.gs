@@ -499,7 +499,7 @@ const ACCIONES_CONECTOR = {
     const b = apiGetBacklog_({ proyectoId: p.id }).historias.filter(function (x) { return x.id === h.id; })[0];
     return { codigo: h.codigo || h.id, titulo: h.titulo, como: h.como, quiero: h.quiero, para: h.para, criterios: h.criterios, puntos: h.puntos, prioridad: h.prioridad,
       etapa: h.estado, sprint: b.sprint || 'backlog', fechaComprometida: fechaTxt_(h.fechaFinPlan), responsable: b.responsable, preparacion: b.dor,
-      vecesArrastrada: h.vecesArrastrada || 0, observacion: h.observacion, tareas: b.tareas.map(function (t) { return (t.hecha ? '[x] ' : '[ ] ') + t.descripcion; }) };
+      vecesArrastrada: h.vecesArrastrada || 0, observacion: h.observacion, tareas: b.tareas.map(function (t) { return (t.hecha ? '[x] ' : '[ ] ') + t.descripcion + (t.responsableEmail ? ' — ' + nombreUsuario_(t.responsableEmail) + (t.responsable2Email ? ' + ' + nombreUsuario_(t.responsable2Email) : '') : ' — sin asignar') + (t.fechaPlan && !t.hecha ? ' (programada ' + t.fechaPlan + ')' : ''); }) };
   },
 
   verTablero: function (q) {
@@ -557,7 +557,19 @@ const ACCIONES_CONECTOR = {
   registrarDaily: function (q) {
     const p = resolverProyecto_(q.proyecto);
     const imp = txt_(q.impedimento, 1000);
-    apiRegistrarDaily_({ proyectoId: p.id, fecha: q.fecha || '', hice: q.hice, hare: q.hare, tieneImpedimento: !!imp, impedimento: imp, motivoId: q.motivo ? resolverMotivo_(q.motivo) : '' });
+    const tareas = function (refs) {
+      return (refs || []).map(function (ref) {
+        const r = normal_(ref);
+        const todas = Db.where('Tareas', { proyectoId: p.id });
+        const hit = todas.filter(function (t) { return normal_(t.descripcion).indexOf(r) >= 0; });
+        const mias = hit.filter(function (t) { return String(t.responsableEmail || '').toLowerCase() === Auth.email() || String(t.responsable2Email || '').toLowerCase() === Auth.email(); });
+        const uno = mias.length === 1 ? mias : hit;
+        if (uno.length !== 1) throw new Error(uno.length ? 'Varias tareas coinciden con "' + ref + '": ' + uno.slice(0, 6).map(function (t) { return t.descripcion; }).join('; ') + '.' : 'No encontré la tarea "' + ref + '".');
+        return uno[0].id;
+      });
+    };
+    apiRegistrarDaily_({ proyectoId: p.id, fecha: q.fecha || '', hice: q.hice || '', hare: q.hare || '', tieneImpedimento: !!imp, impedimento: imp, motivoId: q.motivo ? resolverMotivo_(q.motivo) : '',
+      tareasHice: tareas(q.tareas_hice), tareasHare: tareas(q.tareas_hare), historiaBloqueoId: q.historia_bloqueada ? resolverHistoria_(p, q.historia_bloqueada).id : '' });
     return { mensaje: 'Daily registrado en ' + p.nombre + (imp ? ' con el impedimento: ' + imp : '') + '.' };
   },
 

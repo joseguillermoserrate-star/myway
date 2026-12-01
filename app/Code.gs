@@ -38,7 +38,7 @@ function include(nombre) {
 function api(accion, payload) {
   try {
     Auth._reset(); Db._reset(); _ultimosSnapshots = null;
-    const fn = ACCIONES[accion] || ACCIONES_TRAD[accion] || ACCIONES_AJUSTES[accion] || ACCIONES_CONTROL[accion] || ACCIONES_SCRUM[accion] || ACCIONES_INTEGRACIONES[accion];
+    const fn = ACCIONES[accion] || ACCIONES_TRAD[accion] || ACCIONES_AJUSTES[accion] || ACCIONES_CONTROL[accion] || ACCIONES_SCRUM[accion] || ACCIONES_INTEGRACIONES[accion] || ACCIONES_ADJUNTOS[accion];
     if (!fn) throw new Error('Acción no permitida: ' + accion);
     const data = fn(payload || {});
     return JSON.parse(JSON.stringify({ ok: true, data: data === undefined ? null : data }));

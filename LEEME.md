@@ -74,5 +74,36 @@ npm test
 
 Requiere Node 22.5 o superior (usa `node:sqlite`). La lógica de la app está en `app/`, en los mismos archivos `.gs` y `.html` de la versión Apps Script. `runtime/` los ejecuta en el servidor.
 
+## Tareas, asignación y daily conectados (v3.7.0)
+
+El daily ahora se relaciona con las tareas y las historias del sprint:
+
+- **Tareas de la historia** (el Sprint Backlog): cada tarea tiene responsable, un **segundo responsable en paralelo** y una **fecha programada**.
+- **Pestaña Asignar** (Product Owner, Scrum Master o líder): por sprint, muestra la carga de cada persona y permite elegir responsable, segundo responsable y fecha de cada tarea, y agregar tareas nuevas. Cada persona solo puede tomar tareas para sí.
+- **Daily:** cada persona ve sus tareas del sprint y marca «Hice» (queda hecha en la historia) y «Haré» (las programadas para hoy o antes aparecen marcadas). El impedimento indica qué historia bloquea y esa historia se marca en el tablero.
+- **Ficha de la historia:** «Menciones en el daily» con quién hizo, hará o bloqueó cada tarea.
+- **Claude:** `gestionar_tarea` acepta `responsable2` y `fecha_programada`; `registrar_daily` acepta `tareas_hice`, `tareas_hare` y `historia_bloqueada`.
+
+## Avisos por correo que cada persona activa o desactiva
+
+Los correos opcionales (recordatorio de daily pendiente, aviso al Scrum Master de quién falta y acuerdos por vencer) llevan al pie dos enlaces personales: **Dejar de recibir este aviso** y **Administrar mis avisos**. Abren `/avisos?t=<llave>` sin iniciar sesión, donde cada persona activa o desactiva cada aviso o todos a la vez. Los correos también traen la cabecera `List-Unsubscribe` (baja de un clic en Gmail y Outlook). También está en **Mi cuenta → Mis avisos por correo**. Sin ninguna preferencia guardada, todos los avisos están activos. El correo de acceso a la cuenta no se puede desactivar. Requiere `PUBLIC_URL` para armar los enlaces.
+
 ## Eliminar un proyecto (administrador)
 En **Configuración del proyecto → Eliminar proyecto…** el administrador puede borrar un proyecto con todo su historial (historias, sprints, actividades, línea base, daily, riesgos, costos). Hay que escribir el nombre exacto del proyecto para confirmar y no se puede deshacer. Desde Claude existe `eliminar_proyecto`, que pide `confirmar: true` después de que la persona lo confirme. Si solo se quiere ocultar, basta archivarlo.
+
+## Pendientes por actividad, varias personas y respaldos (v3.9.0)
+
+- **Proyectos tradicionales — lista de pendientes.** Al abrir una actividad del cronograma (clic en la fila) aparece su lista de pendientes con barra de avance, casillas, responsable por pendiente y «ocultar los marcados». Si la actividad tiene pendientes, **no puede reportarse al 100% hasta que todos estén cumplidos**; sin lista, todo funciona como antes.
+- **Varias personas por actividad.** Además del responsable, se eligen personas de apoyo (hasta 10). Todas ven la actividad en «Mis actividades», reciben el pendiente en «Mis pendientes» y pueden reportar avance y marcar pendientes.
+- **Respaldos en ambos tipos de proyecto.** En cada actividad (Tradicional) y en cada historia (Scrum) hay una sección «Respaldos y documentos»: se pega un **enlace** (Drive, SharePoint, etc.) o se **sube un archivo** (pdf, Office, imágenes, csv, zip… hasta `MAX_ADJUNTO_MB`, 25 por defecto). Quien sube o quien gestiona el plan puede quitarlo; en proyectos cerrados se pueden seguir agregando (miembros y administradores); solo el administrador puede borrarlos en bloque desde la pestaña Cierre («Borrar solo archivos» conserva los enlaces).
+- **Dónde quedan los archivos:** `/data/adjuntos` (mismo volumen que la base). **Inclúyelo en el respaldo externo del volumen**: los respaldos diarios de `/data/respaldos` solo copian la base. Los archivos sin registro (por ejemplo de un proyecto eliminado) se borran solos cada madrugada.
+- **Seguridad:** extensiones permitidas por lista, firma del archivo verificada, descarga solo con sesión y permiso sobre el proyecto, siempre como adjunto (`nosniff`, sin ejecutarse en el navegador).
+- **Claude (conector):** `gestionar_actividad` acepta `co_responsables`; nuevas herramientas `gestionar_pendiente_actividad` y `agregar_respaldo` (enlaces).
+
+## Ajustes de uso (v3.9.1)
+
+Revisión de la experiencia tras las funciones nuevas:
+- **Menos pestañas a la vista en Scrum:** Dashboard, Tablero, Backlog, Sprints, Asignar tareas y Daily. «Eventos» y «Línea base y cambios» pasan a «Más».
+- **Tarjeta del tablero:** lo primero es «Mover a»; la fecha real queda tras «¿Fue otro día?» y los respaldos en una sección plegable.
+- **Celular:** «Asignar tareas» se muestra como tarjetas apiladas (sin desbordar), el menú superior se acomoda en varias filas y el daily oculta la columna «Programada».
+- **Actividades:** el texto de ayuda aclara que el clic abre pendientes, personas y respaldos, y la lista de pendientes ya no repite el nombre junto al selector.

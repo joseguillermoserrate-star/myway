@@ -360,7 +360,7 @@ function apiGetCierre_(q) {
   return {
     estado: p.estado, cierre: cierre, pendientes: pendientes, metricas: metricasCierre_(p),
     lecciones: apiListLecciones_({ proyectoId: p.id }),
-    puedeCerrar: Auth.can(p.id, 'PROY_CONFIG'), puedeReabrir: Auth.isAdmin(), esMiembro: Auth.isAdmin() || !!Auth.projectRole(p.id)
+    puedeCerrar: Auth.can(p.id, 'PROY_CONFIG'), puedeReabrir: Auth.isAdmin(), puedeLimpiarAdjuntos: Auth.isAdmin() && p.estado === 'Cerrado', adjuntos: resumenAdjuntos_(p.id), esMiembro: Auth.isAdmin() || !!Auth.projectRole(p.id)
   };
 }
 
