@@ -107,3 +107,10 @@ Revisión de la experiencia tras las funciones nuevas:
 - **Tarjeta del tablero:** lo primero es «Mover a»; la fecha real queda tras «¿Fue otro día?» y los respaldos en una sección plegable.
 - **Celular:** «Asignar tareas» se muestra como tarjetas apiladas (sin desbordar), el menú superior se acomoda en varias filas y el daily oculta la columna «Programada».
 - **Actividades:** el texto de ayuda aclara que el clic abre pendientes, personas y respaldos, y la lista de pendientes ya no repite el nombre junto al selector.
+
+## Seguridad (v3.9.2)
+- Dependencias: `npm audit fix` corrigió la vulnerabilidad crítica (cross-spawn, solo Windows). Quedan 2 moderadas de `uuid` dentro de `exceljs` (solo la exportación a Excel del administrador; no se expone a usuarios). Arreglarlas exige bajar de versión exceljs, se deja pendiente.
+- Cabeceras nuevas: Permissions-Policy, Cross-Origin-Opener-Policy y Cross-Origin-Resource-Policy.
+- Respaldos: tope de 40 subidas por hora y persona, y tope total de espacio (`MAX_ADJUNTOS_TOTAL_MB`, 5120 por defecto).
+- El mapa de intentos de ingreso se depura solo (no crece sin límite).
+- Pruebas: quien no es del proyecto no ve, agrega ni borra respaldos.

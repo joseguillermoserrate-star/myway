@@ -1,6 +1,6 @@
 {
   "name": "myway",
-  "version": "3.9.1",
+  "version": "3.9.2",
   "description": "MyWay - seguimiento de proyectos",
   "main": "server.js",
   "directories": {
