@@ -301,6 +301,21 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   assert((await quitar.json()).ok && fs.readdirSync(dirAdj).length === 0); ok('al quitar un respaldo se borra también el archivo');
   await api('eliminarAdjunto', { id: enl.id });
 
+  // ---- Foto de perfil
+  const jpg = Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF, 0xE0]), Buffer.alloc(400, 1), Buffer.from([0xFF, 0xD9])]);
+  const av = (u, o = {}) => web(u, Object.assign({ method: 'POST', headers: { 'X-MyWay': '1', 'Content-Type': 'application/octet-stream' } }, o));
+  assert.equal((await web('/avatar')).status, 404); ok('sin foto, no hay imagen');
+  assert.equal((await av('/avatar', { body: Buffer.from('<html>no soy imagen</html>'.repeat(20)) })).status, 400); ok('solo se acepta un JPG válido');
+  assert.equal((await av('/avatar', { body: jpg, headers: { 'Content-Type': 'application/octet-stream' } })).status, 403); ok('la subida exige el encabezado de la app');
+  assert((await (await av('/avatar', { body: jpg })).json()).ok);
+  const verAv = await web('/avatar');
+  assert(verAv.status === 200 && verAv.headers.get('content-type') === 'image/jpeg' && verAv.headers.get('x-content-type-options') === 'nosniff'); ok('la foto se guarda y se sirve como imagen sin ejecutarse');
+  assert.equal((await web('/avatar?u=../../etc/passwd')).status, 404); ok('no se puede pedir una ruta arbitraria');
+  const cookieAv = cookie; cookie = '';
+  assert.notEqual((await web('/avatar')).status, 200); cookie = cookieAv; ok('sin sesión no se ve ninguna foto');
+  assert.equal((await av('/avatar', { body: Buffer.concat([jpg, Buffer.alloc(400000, 1), Buffer.from([0xFF, 0xD9])]) })).status >= 400, true); ok('una foto de más de 300 KB se rechaza');
+  assert((await (await av('/avatar/quitar')).json()).ok); assert.equal((await web('/avatar')).status, 404); ok('quitar la foto la borra');
+
   // Aislamiento: quien no es del proyecto no ve ni agrega respaldos
   await api('saveUsuario', { email: 'ajeno@empresa.com', nombre: 'Ajeno', rolGlobal: 'Usuario', activo: true });
   const enl2 = await api('agregarEnlace', { proyectoId: pto.id, itemTipo: 'ACTIVIDAD', itemId: actv.id, url: 'https://drive.google.com/aislado' });
