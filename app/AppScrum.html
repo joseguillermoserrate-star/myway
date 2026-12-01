@@ -22,8 +22,9 @@
   const tooltip = { backgroundColor: '#1e293b', padding: 10, boxWidth: 8, boxHeight: 8 };
 
   /** Campo "¿Cuándo fue?" para registrar la fecha real (siempre unos días atrás; meses atrás con carga histórica). */
-  function campoFecha(etiqueta, minimo) {
-    return '<div style="margin-top:10px"><label>' + esc(etiqueta) + '</label><input type="date" name="fecha" value="' + hoyStr() + '" max="' + hoyStr() + '"' + (minimo ? ' min="' + esc(minimo) + '"' : '') + ' style="width:auto"></div>';
+  function campoFecha(etiqueta, minimo, plegable) {
+    const campo = '<div style="margin-top:10px"><label>' + esc(etiqueta) + '</label><input type="date" name="fecha" value="' + hoyStr() + '" max="' + hoyStr() + '"' + (minimo ? ' min="' + esc(minimo) + '"' : '') + ' style="width:auto"></div>';
+    return plegable ? '<details style="margin-top:8px"><summary class="small muted" style="cursor:pointer">¿Fue otro día?</summary>' + campo + '</details>' : campo;
   }
   /** Índice del último valor no nulo (para dibujar el punto actual aunque haya un solo día de datos). */
   function ultimoIndice(arr) { for (let i = arr.length - 1; i >= 0; i--) if (arr[i] != null) return i; return -1; }
@@ -233,17 +234,18 @@
     A.api('getBacklog', { proyectoId: pid }).then(function (b) {
       const full = b.historias.filter(function (x) { return x.id === h.id; })[0];
       const botones = (h.puedeMover || t.permisos.observar) && t.sprint.estado === 'Activo' ? ETAPAS.filter(function (e) { return e !== h.estado; }) : [];
+      const bloqueMover = botones.length ? '<div style="margin-top:14px"><label>Mover a</label><div class="btn-row">' + botones.map(function (e) {
+          return '<button data-mv="' + esc(e) + '"' + (e === 'Ejecutado' ? ' class="primary"' : '') + '>' + esc(e) + '</button>';
+        }).join('') + '</div>' + (t.cargaHistorica || t.diasRetroactivos ? campoFecha(t.cargaHistorica ? 'Fecha real del movimiento (carga histórica)' : 'Fecha real (hasta ' + t.diasRetroactivos + ' día(s) hábil(es) atrás)', t.cargaHistorica ? (t.sprint.inicioEfectivo || t.sprint.fechaInicio) : '', !t.cargaHistorica) : '') + '</div>' : '';
       const m = U.modal(h.titulo,
         '<div class="small muted" style="margin-bottom:8px">' + esc(full.codigo || full.id) + ' · ' + esc(full.estado) + ' · ' + (full.puntos === '' ? 'sin estimar' : full.puntos + ' pts') +
           (full.responsable ? ' · ' + esc(full.responsable) : '') + '</div>' +
+        bloqueMover +
         historiaTexto(full) + tareasHtml(full, h.puedeMover) + actividadHtml(full) +
-        '<h4 style="margin:14px 0 6px">Respaldos y documentos</h4><div id="hResp"></div>' +
+        '<details class="seccion" style="margin-top:12px"><summary>Respaldos y documentos<span class="muted">enlaces y archivos</span></summary><div class="cuerpo"><div id="hResp"></div></div></details>' +
         (h.estado === 'Ejecutado' && (t.permisos.aceptar || h.aceptada || t.exigeAceptacion) ? '<div style="margin-top:12px" class="small">' +
           (h.aceptada ? '<span style="color:var(--verde);font-weight:600">✔ Aceptada por el Product Owner</span>' : '<span class="muted">' + (t.exigeAceptacion ? 'Falta la aceptación del Product Owner para que cuente en la velocidad.' : 'Aún no la acepta el Product Owner.') + '</span>') +
-          (t.permisos.aceptar && t.sprint.estado === 'Activo' ? ' <button class="small" id="btnAceptar">' + (h.aceptada ? 'Quitar aceptación' : 'Aceptar historia') + '</button>' : '') + '</div>' : '') +
-        (botones.length ? '<div style="margin-top:14px"><label>Mover a</label><div class="btn-row">' + botones.map(function (e) {
-          return '<button data-mv="' + esc(e) + '"' + (e === 'Ejecutado' ? ' class="primary"' : '') + '>' + esc(e) + '</button>';
-        }).join('') + '</div>' + (t.cargaHistorica || t.diasRetroactivos ? campoFecha(t.cargaHistorica ? 'Fecha real del movimiento (carga histórica)' : '¿Fue otro día? Fecha real (hasta ' + t.diasRetroactivos + ' día(s) hábil(es) atrás)', t.cargaHistorica ? (t.sprint.inicioEfectivo || t.sprint.fechaInicio) : '') : '') + '</div>' : ''),
+          (t.permisos.aceptar && t.sprint.estado === 'Activo' ? ' <button class="small" id="btnAceptar">' + (h.aceptada ? 'Quitar aceptación' : 'Aceptar historia') + '</button>' : '') + '</div>' : ''),
         { extra: b.permisos.editar ? [{ texto: 'Editar historia', onClick: function (mm, cerrar) { cerrar(); modalHistoria(pid, b, full, 'tablero'); } }] : [] });
       U.respaldos(m.querySelector('#hResp'), { proyectoId: pid, itemTipo: 'HISTORIA', itemId: full.id });
       m.querySelectorAll('[data-mv]').forEach(function (btn) {
@@ -797,7 +799,7 @@
     if (!mias.length) return '<div class="full small muted">No tienes tareas asignadas en este sprint. Tu líder las reparte en la pestaña Asignar, o puedes contar tu avance abajo.</div>';
     const ordenadas = mias.slice().sort(function (a, b) { return (a.fechaPlan || '9') < (b.fechaPlan || '9') ? -1 : 1; });
     return '<div class="full"><label>Mis tareas del sprint ' + U.ayuda('Marca «Hice» lo que terminaste: queda hecho en la historia. Marca «Haré» lo que trabajarás hoy. Las programadas para hoy o antes aparecen marcadas.') + '</label>' +
-      '<div class="table-wrap"><table class="small"><thead><tr><th>Tarea</th><th>Historia</th><th>Programada</th><th>Hice</th><th>Haré</th></tr></thead><tbody>' +
+      '<div class="table-wrap"><table class="small dtareas"><thead><tr><th>Tarea</th><th>Historia</th><th>Programada</th><th>Hice</th><th>Haré</th></tr></thead><tbody>' +
       ordenadas.map(function (x) {
         const hice = mio && mio.tareasHice.indexOf(x.id) >= 0;
         const hare = mio ? mio.tareasHare.indexOf(x.id) >= 0 : (x.fechaPlan && x.fechaPlan <= d.hoy && !x.hecha);
@@ -829,12 +831,12 @@
         (d.historias.length ? d.historias.map(function (h) {
           return '<div class="card" style="margin-bottom:12px"><div class="page-head" style="margin-bottom:6px"><div><b>' + esc(h.codigo ? h.codigo + ' · ' : '') + esc(h.titulo) + '</b>' +
             '<div class="small muted">' + esc(h.estado) + ' · ' + (h.puntos === '' || h.puntos == null ? 'sin estimar' : h.puntos + ' pts') + '</div></div></div>' +
-            (h.tareas.length ? '<table class="small"><thead><tr><th></th><th>Tarea</th><th>Responsable</th><th>En paralelo con</th><th>Programada</th></tr></thead><tbody>' + h.tareas.map(function (t) {
+            (h.tareas.length ? '<table class="small asig"><thead><tr><th></th><th>Tarea</th><th>Responsable</th><th>En paralelo con</th><th>Programada</th></tr></thead><tbody>' + h.tareas.map(function (t) {
               return '<tr><td><input type="checkbox" data-hecha="' + esc(t.id) + '" data-h="' + esc(h.id) + '"' + (t.hecha ? ' checked' : '') + (ed ? '' : ' disabled') + ' aria-label="Hecha"></td>' +
                 '<td style="' + (t.hecha ? 'text-decoration:line-through;color:var(--muted)' : '') + '">' + esc(t.descripcion) + '</td>' +
-                '<td>' + (ed ? '<select data-campo="responsableEmail" data-t="' + esc(t.id) + '" data-h="' + esc(h.id) + '">' + opts(String(t.responsableEmail || '').toLowerCase(), 'Sin asignar') + '</select>' : esc(t.responsable || '—')) + '</td>' +
-                '<td>' + (ed ? '<select data-campo="responsable2Email" data-t="' + esc(t.id) + '" data-h="' + esc(h.id) + '"' + (t.responsableEmail ? '' : ' disabled') + '>' + opts(String(t.responsable2Email || '').toLowerCase(), '—') + '</select>' : esc(t.responsable2 || '—')) + '</td>' +
-                '<td>' + (ed ? '<input type="date" data-campo="fechaPlan" data-t="' + esc(t.id) + '" data-h="' + esc(h.id) + '" value="' + esc(t.fechaPlan || '') + '" min="' + esc(d.sprint.fechaInicio) + '" max="' + esc(d.sprint.fechaFin) + '">' : (t.fechaPlan ? f(t.fechaPlan) : '—')) + '</td></tr>';
+                '<td data-l="Responsable">' + (ed ? '<select data-campo="responsableEmail" data-t="' + esc(t.id) + '" data-h="' + esc(h.id) + '">' + opts(String(t.responsableEmail || '').toLowerCase(), 'Sin asignar') + '</select>' : esc(t.responsable || '—')) + '</td>' +
+                '<td data-l="En paralelo con">' + (ed ? '<select data-campo="responsable2Email" data-t="' + esc(t.id) + '" data-h="' + esc(h.id) + '"' + (t.responsableEmail ? '' : ' disabled') + '>' + opts(String(t.responsable2Email || '').toLowerCase(), '—') + '</select>' : esc(t.responsable2 || '—')) + '</td>' +
+                '<td data-l="Programada">' + (ed ? '<input type="date" data-campo="fechaPlan" data-t="' + esc(t.id) + '" data-h="' + esc(h.id) + '" value="' + esc(t.fechaPlan || '') + '" min="' + esc(d.sprint.fechaInicio) + '" max="' + esc(d.sprint.fechaFin) + '">' : (t.fechaPlan ? f(t.fechaPlan) : '—')) + '</td></tr>';
             }).join('') + '</tbody></table>' : '<p class="small muted">Esta historia aún no tiene tareas.</p>') +
             (ed ? '<div style="display:flex;gap:6px;margin-top:8px"><input type="text" data-nueva="' + esc(h.id) + '" placeholder="Nueva tarea para esta historia y Enter" maxlength="300"><button data-add="' + esc(h.id) + '">Agregar</button></div>' : '') + '</div>';
         }).join('') : '<div class="card empty"><h3>Este sprint no tiene historias</h3><p>Asígnalas desde el Backlog.</p></div>') +

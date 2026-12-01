@@ -47,7 +47,7 @@
 
       body.innerHTML = aviso +
         '<div class="card"><div class="page-head" style="margin-bottom:12px"><div><h3>Cronograma' +
-          U.ayuda('Haz clic en una actividad para editarla. El peso se calcula por la duración en días hábiles; los hitos pesan 0.') + '</h3>' +
+          U.ayuda('Haz clic en una actividad para ver sus pendientes, personas y respaldos. El peso se calcula por la duración en días hábiles; los hitos pesan 0.') + '</h3>' +
           '<div class="muted small">' + c.actividades.length + ' actividades' + (lb ? ' · línea base v' + lb.version + ', fin ' + f(lb.fechaFin) : '') + '</div></div>' +
           '<div class="btn-row"><button class="link" id="btnMas">' + (mas ? 'Menos columnas' : 'Más columnas') + '</button>' +
           (g ? '<button id="btnImp">Importar de Excel</button><button id="btnFase">+ Fase</button>' +
@@ -179,7 +179,7 @@
         lista.map(function (x) {
           const mio = String(x.responsableEmail).toLowerCase() === yo;
           return '<div style="display:flex;gap:8px;align-items:center;padding:5px 0"><input type="checkbox" data-pe="' + esc(x.id) + '"' + (x.hecha ? ' checked' : '') + (puede || mio ? '' : ' disabled') + '>' +
-            '<span style="flex:1' + (x.hecha ? ';text-decoration:line-through;color:var(--muted,#6b7280)' : '') + '">' + esc(x.descripcion) + (x.responsable ? ' <span class="muted small">· ' + esc(x.responsable) + '</span>' : '') + '</span>' +
+            '<span style="flex:1' + (x.hecha ? ';text-decoration:line-through;color:var(--muted,#6b7280)' : '') + '">' + esc(x.descripcion) + (!puede && x.responsable ? ' <span class="muted small">· ' + esc(x.responsable) + '</span>' : '') + '</span>' +
             (puede ? '<select data-quien="' + esc(x.id) + '" class="small" style="max-width:140px" aria-label="Asignar a">' + U.opciones(miembros, x.responsableEmail, true) + '</select>' +
               '<button class="link small" data-del="' + esc(x.id) + '" title="Quitar">✕</button>' : '') + '</div>';
         }).join('') +

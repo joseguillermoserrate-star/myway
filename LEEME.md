@@ -99,3 +99,11 @@ En **Configuración del proyecto → Eliminar proyecto…** el administrador pue
 - **Dónde quedan los archivos:** `/data/adjuntos` (mismo volumen que la base). **Inclúyelo en el respaldo externo del volumen**: los respaldos diarios de `/data/respaldos` solo copian la base. Los archivos sin registro (por ejemplo de un proyecto eliminado) se borran solos cada madrugada.
 - **Seguridad:** extensiones permitidas por lista, firma del archivo verificada, descarga solo con sesión y permiso sobre el proyecto, siempre como adjunto (`nosniff`, sin ejecutarse en el navegador).
 - **Claude (conector):** `gestionar_actividad` acepta `co_responsables`; nuevas herramientas `gestionar_pendiente_actividad` y `agregar_respaldo` (enlaces).
+
+## Ajustes de uso (v3.9.1)
+
+Revisión de la experiencia tras las funciones nuevas:
+- **Menos pestañas a la vista en Scrum:** Dashboard, Tablero, Backlog, Sprints, Asignar tareas y Daily. «Eventos» y «Línea base y cambios» pasan a «Más».
+- **Tarjeta del tablero:** lo primero es «Mover a»; la fecha real queda tras «¿Fue otro día?» y los respaldos en una sección plegable.
+- **Celular:** «Asignar tareas» se muestra como tarjetas apiladas (sin desbordar), el menú superior se acomoda en varias filas y el daily oculta la columna «Programada».
+- **Actividades:** el texto de ayuda aclara que el clic abre pendientes, personas y respaldos, y la lista de pendientes ya no repite el nombre junto al selector.
