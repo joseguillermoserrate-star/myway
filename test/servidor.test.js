@@ -146,7 +146,7 @@ function cliente(base) {
 
   // tareas programadas
   const hechas = tareasPendientes(ctx, new Date('2026-12-02T20:00:00Z'));
-  assert.deepEqual(hechas.sort(), ['avisoSM', 'recordatorio', 'respaldo', 'snapshot']); ok('tareas del día: ' + hechas.join(', '));
+  assert.deepEqual(hechas.sort(), ['acuerdos', 'avisoSM', 'recordatorio', 'respaldo', 'snapshot']); ok('tareas del día: ' + hechas.join(', '));
   assert.deepEqual(tareasPendientes(ctx, new Date('2026-12-02T20:30:00Z')), []); ok('no repite tareas el mismo día');
   assert(fs.existsSync(path.join(DIR, 'respaldos', 'myway-2026-12-02.db'))); ok('respaldo diario creado');
 

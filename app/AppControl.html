@@ -172,7 +172,7 @@
           '<div>Costo estimado al terminar: <b>' + mon + ' ' + miles(e.eac) + '</b> frente a un presupuesto de ' + mon + ' ' + miles(e.bac) +
           (e.vac < 0 ? ' (<span style="color:var(--rojo)">' + mon + ' ' + miles(-e.vac) + ' más</span>).' : '.') + '</div></div>';
       }
-      body.innerHTML = resumen +
+      body.innerHTML = resumen + (e.aviso ? '<div class="card" style="margin-bottom:12px;padding:10px 16px;background:#fff7ed">⚠ ' + U.esc(e.aviso) + '</div>' : '') +
         (!e.sinLineaBase && !e.sinPresupuesto ? '<div class="kpis">' +
           kpi('Presupuesto', mon + ' ' + miles(e.bac), 'aprobado en la línea base') +
           kpi('Gastado', mon + ' ' + miles(e.ac), 'valor del trabajo hecho: ' + miles(e.ev)) +

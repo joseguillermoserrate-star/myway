@@ -41,6 +41,20 @@ Desde Claude se puede hacer casi todo lo que se hace en la web, con los mismos p
 - **Eliminar, quitar personas o cerrar un proyecto:** la app no lo hace sin `confirmar: true`. La primera llamada solo devuelve la pregunta "¿Seguro…?", y Claude debe hacérsela a la persona antes de confirmar.
 - Límite: 60 llamadas por minuto por llave.
 
+## Proyectos que ya estaban en ejecución (carga histórica)
+
+Para registrar un proyecto que empezó antes de usar MyWay, con su historia real:
+
+1. Crea el proyecto con su **fecha de inicio real**, su equipo, historias o actividades y sprints.
+2. Un administrador pulsa **Carga histórica** en la cabecera del proyecto.
+3. Congela la línea base indicando **Vigente desde** (por ejemplo, el inicio real).
+4. Carga en orden cronológico, cada uno con su **fecha real**: inicio y cierre de sprints, movimientos de historias y reportes de avance.
+5. Pulsa **Terminar carga histórica**: se recalculan las fotos diarias de avance.
+
+Todo lo registrado con fecha pasada queda marcado (🕘) y en la auditoría ("registrado el X con fecha Y"). El cumplimiento del daily solo cuenta desde el día en que el proyecto se registró en MyWay. Fuera de la carga histórica, se acepta una fecha real de hasta **Ajustes → Parámetros → Días hábiles hacia atrás** (2 por defecto).
+
+Otros parámetros nuevos: **aceptación del Product Owner** (la velocidad solo cuenta lo aceptado) y **aviso de acuerdos** por el chat del proyecto (o por correo).
+
 ## Avisos en Telegram
 
 1. En Telegram abre **@BotFather**, envía `/newbot`, elige un nombre (por ejemplo "MyWay Avisos") y un usuario terminado en `bot`. Copia el token que te da.

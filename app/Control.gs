@@ -205,7 +205,7 @@ function fraccionesGanadas_(p) {
 
 /** Presupuesto por actividad de la línea base vigente (si no hay, reparte el presupuesto total por peso). */
 function presupuestoLB_(p) {
-  if (!p.lineaBaseVigente) return { porItem: {}, bac: 0, items: [] };
+  if (!p.lineaBaseVigente) return { porItem: {}, bac: 0, items: [], aviso: '' };
   const det = detalleLB_(p.lineaBaseVigente);
   let bac = det.reduce(function (s, d) { return s + (Number(d.presupuesto) || 0); }, 0);
   const total = Number(p.presupuestoTotal) || 0;
@@ -218,7 +218,15 @@ function presupuestoLB_(p) {
     return { id: d.itemId, unidades: monto, inicio: d.fechaInicioPlan, fin: d.fechaFinPlan };
   });
   if (usarTotal) bac = total;
-  return { porItem: porItem, bac: bac, items: items };
+  // Aviso si el presupuesto del proyecto no cuadra con la suma de las actividades
+  let aviso = '';
+  const sumaItems = det.reduce(function (s, d) { return s + (Number(d.presupuesto) || 0); }, 0);
+  if (!usarTotal && total > 0 && sumaItems > 0 && Math.abs(total - sumaItems) / total > 0.005) {
+    const fmt = function (x) { return Math.round(x).toLocaleString('es-BO'); };
+    aviso = 'El presupuesto del proyecto (' + (p.moneda || 'Bs') + ' ' + fmt(total) + ') no coincide con la suma del presupuesto de las actividades (' + fmt(sumaItems) +
+      '). El valor ganado y el índice de costo usan la suma de las actividades.';
+  }
+  return { porItem: porItem, bac: bac, items: items, aviso: aviso };
 }
 
 /** Indicadores de costo al corte y series acumuladas (PV, EV, AC). */
@@ -244,7 +252,7 @@ function evmCostos_(p) {
     cv: Calc.round(EV - AC), sv: Calc.round(EV - PV),
     cpi: cpi == null ? null : Calc.round(cpi, 3), spi: spi == null ? null : Calc.round(spi, 3),
     eac: Calc.round(eac), etc: Calc.round(Math.max(0, eac - AC)), vac: Calc.round(pres.bac - eac),
-    sinPresupuesto: !pres.bac, sinLineaBase: !p.lineaBaseVigente,
+    sinPresupuesto: !pres.bac, sinLineaBase: !p.lineaBaseVigente, aviso: pres.aviso || '',
     serie: pv.map(function (x, i) {
       return { fecha: x.fecha, pv: Calc.round(x.acum), ev: x.fecha <= hoy ? Calc.round(ev[i].acum) : null, ac: x.fecha <= hoy ? Calc.round(ac[i].acum) : null };
     }).filter(function (x, i, arr) { return Calc.esHabil(x.fecha, cal) || i === 0 || i === arr.length - 1 || x.fecha === hoy; })

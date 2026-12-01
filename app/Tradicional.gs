@@ -27,7 +27,9 @@ const ACCIONES_TRAD = {
   getDashboardTradicional: apiGetDashboardTradicional_,
   registrarDesfase: apiRegistrarDesfase_,
   decidirLineaBase: apiDecidirLineaBase_,
-  misPendientes: apiMisPendientes_
+  misPendientes: apiMisPendientes_,
+  cargaHistorica: apiCargaHistorica_,
+  recalcularHistorico: apiRecalcularHistorico_
 };
 
 // ============================================================ helpers
@@ -36,6 +38,13 @@ function proyectoTrad_(id) {
   if (!p) throw new Error('Proyecto no encontrado.');
   if (p.tipo !== 'TRADICIONAL') throw new Error('Esta acción es solo para proyectos tradicionales.');
   return p;
+}
+
+/** "1. Diagnóstico" → "Diagnóstico": el código EDT ya numera la fase. */
+function limpiarNombreFase_(nombre) {
+  const t = String(nombre || '').trim();
+  const limpio = t.replace(/^\d+(\.\d+)*\s*[.)\-–:]\s+/, '').trim();
+  return limpio || t;
 }
 
 function fasesProyecto_(pid) {
@@ -275,7 +284,7 @@ function apiSaveFase_(q) {
   const pid = requerido_(q.proyectoId, 'proyecto');
   Auth.require(pid, 'PLAN_EDITAR');
   proyectoTrad_(pid);
-  const nombre = txt_(requerido_(q.nombre, 'Nombre de la fase'), 150);
+  const nombre = limpiarNombreFase_(txt_(requerido_(q.nombre, 'Nombre de la fase'), 150));
   return Db.tx(function (tx) {
     if (q.id) {
       const f = Db.get('Fases', q.id);
@@ -395,7 +404,7 @@ function apiImportarActividades_(q) {
   const limpias = filas.map(function (f, i) {
     const fila = i + 1;
     const d = {
-      fase: txt_(f.fase, 150) || 'General', nombre: txt_(f.nombre, 200),
+      fase: limpiarNombreFase_(txt_(f.fase, 150)) || 'General', nombre: txt_(f.nombre, 200),
       responsableEmail: txt_(f.responsable, 150).toLowerCase(),
       fechaInicioPlan: normFecha(f.inicio), fechaFinPlan: normFecha(f.fin),
       pesoManual: f.peso === '' || f.peso == null ? '' : Number(String(f.peso).replace(',', '.')),
@@ -532,24 +541,25 @@ function apiReportarAvance_(q) {
   if (q.motivoId && !Db.get('Motivos', q.motivoId)) throw new Error('Motivo inválido.');
 
   return Db.tx(function (tx) {
-    tx.insert('AvanceActividades', { actividadId: a.id, proyectoId: p.id, fecha: fecha, avancePct: pct, comentario: txt_(q.comentario, 500), email: email });
+    const rep = tx.insert('AvanceActividades', { actividadId: a.id, proyectoId: p.id, fecha: fecha, avancePct: pct, comentario: txt_(q.comentario, 500), email: email, historico: fecha < hoy });
+    auditarHistorico_(tx, 'AvanceActividades', rep.id, fecha);
     const patch = { avanceReal: pct, estado: estadoPorAvance_(pct, a.estado) };
     if (pct > 0 && !a.fechaInicioReal) patch.fechaInicioReal = fecha;
     if (pct >= 100) patch.fechaFinReal = fecha; else if (a.fechaFinReal) patch.fechaFinReal = '';
     tx.update('Actividades', a.id, patch);
-    if (q.motivoId) upsertDesfase_(tx, p, a, q.motivoId, diasImpacto, brecha, txt_(q.comentario, 500));
+    if (q.motivoId) upsertDesfase_(tx, p, a, q.motivoId, diasImpacto, brecha, txt_(q.comentario, 500), fecha);
     snapshotTradicional_(tx, Db.get('Proyectos', p.id));
     return { ok: true, avancePct: pct, estado: patch.estado };
   });
 }
 
 /** Un registro de desfase por actividad y motivo: se actualiza con el último impacto. */
-function upsertDesfase_(tx, p, a, motivoId, diasImpacto, brecha, descripcion) {
+function upsertDesfase_(tx, p, a, motivoId, diasImpacto, brecha, descripcion, fecha) {
   const peso = p.lineaBaseVigente ? ((Db.where('LineaBaseDetalle', { versionId: p.lineaBaseVigente, itemId: a.id })[0] || {}).unidades || 0) : 0;
   const datos = {
     proyectoId: p.id, itemTipo: 'ACTIVIDAD', itemId: a.id, sprintId: '', motivoId: motivoId,
     diasImpacto: diasImpacto === '' || diasImpacto == null ? '' : Math.max(0, Number(diasImpacto)),
-    unidadesImpacto: Calc.round(Math.max(0, brecha) * peso, 4), descripcion: descripcion, email: Auth.email(), fecha: hoy_()
+    unidadesImpacto: Calc.round(Math.max(0, brecha) * peso, 4), descripcion: descripcion, email: Auth.email(), fecha: fecha || hoy_()
   };
   const ex = Db.where('Desfases', { itemId: a.id, motivoId: motivoId })[0];
   return ex ? tx.update('Desfases', ex.id, datos) : tx.insert('Desfases', datos);
@@ -619,6 +629,7 @@ function congelarTradicional_(q, pid) {
   const fin = acts.reduce(function (m, a) { return a.fechaFinPlan > m ? a.fechaFinPlan : m; }, '');
   const ini = acts.reduce(function (m, a) { return !m || a.fechaInicioPlan < m ? a.fechaInicioPlan : m; }, '');
   const email = Auth.email();
+  const vigencia = fechaVigenciaLB_(p, q.fechaVigencia);
 
   // ¿Cuánto mueve la fecha fin? ¿Debe escalar al responsable del área?
   let diasProyecto = 0, escalado = false, estado = 'APROBADA';
@@ -635,8 +646,9 @@ function congelarTradicional_(q, pid) {
       proyectoId: pid, version: version, fecha: new Date(), tipoCambio: tipoCambio,
       justificacion: txt_(q.justificacion || 'Línea base inicial', 1000), solicitadoPor: email,
       aprobadoPor: estado === 'APROBADA' ? email : '', estado: estado, fechaFinPlan: fin, totalUnidades: 100,
-      diasImpacto: diasProyecto, escalado: escalado, fechaDecision: estado === 'APROBADA' ? new Date() : ''
+      diasImpacto: diasProyecto, escalado: escalado, fechaDecision: estado === 'APROBADA' ? new Date() : '', fechaVigencia: vigencia
     });
+    auditarHistorico_(tx, 'LineaBaseVersiones', v.id, vigencia);
     tx.insertMany('LineaBaseDetalle', acts.map(function (a, i) {
       return { versionId: v.id, proyectoId: pid, itemTipo: 'ACTIVIDAD', itemId: a.id, unidades: pesos[i], fechaInicioPlan: a.fechaInicioPlan, fechaFinPlan: a.fechaFinPlan,
         presupuesto: a.presupuesto === '' || a.presupuesto == null ? '' : Number(a.presupuesto) };
@@ -680,7 +692,9 @@ function congelarTradicional_(q, pid) {
 /** Pone en vigencia una versión aprobada. */
 function aplicarVersion_(tx, p, v, ini) {
   const inicio = ini || p.fechaInicio;
-  const nuevoP = tx.update('Proyectos', p.id, { lineaBaseVigente: v.id, fechaFinPlan: v.fechaFinPlan, fechaInicio: inicio < p.fechaInicio ? inicio : p.fechaInicio });
+  // En Scrum la línea base cubre lo comprometido en sprints: si es menos que el proyecto, el fin del proyecto no se acorta
+  const fin = p.tipo === 'SCRUM' && p.fechaFinPlan > v.fechaFinPlan ? p.fechaFinPlan : v.fechaFinPlan;
+  const nuevoP = tx.update('Proyectos', p.id, { lineaBaseVigente: v.id, fechaFinPlan: fin, fechaInicio: inicio < p.fechaInicio ? inicio : p.fechaInicio });
   snapshotProyecto_(tx, nuevoP);
   return nuevoP;
 }
@@ -747,6 +761,81 @@ function apiGetLineaBase_(q) {
       }),
     permisos: { gestionar: Auth.can(pid, 'LB_CONGELAR') }
   };
+}
+
+// ============================================================ carga histórica
+/**
+ * Fecha desde la que rige una versión de línea base. Por defecto hoy; una fecha
+ * pasada (por ejemplo, el inicio real de un proyecto que se registra ya en
+ * ejecución) solo con la carga histórica activa.
+ */
+function fechaVigenciaLB_(p, valor) {
+  const hoy = hoy_();
+  if (!valor || valor === hoy) return hoy;
+  const f = Validar.fecha(valor, 'Vigente desde', true);
+  if (f > hoy) throw new Error('La línea base no puede regir desde una fecha futura.');
+  if (!p.cargaHistorica) throw new Error('Solo con la carga histórica activa la línea base puede regir desde una fecha pasada.');
+  if (f < p.fechaInicio) throw new Error('La fecha es anterior al inicio del proyecto (' + fechaTxt_(p.fechaInicio) + ').');
+  return f;
+}
+
+/** Cuántos registros del proyecto se cargaron con fecha pasada. */
+function registrosHistoricos_(pid) {
+  const n = function (tabla) { return Db.where(tabla, { proyectoId: pid }).filter(function (r) { return r.historico; }).length; };
+  return n('MovimientosHistoria') + n('AvanceActividades') + n('Sprints');
+}
+
+/**
+ * Reconstruye las fotos diarias de avance (Snapshots) desde el inicio de la
+ * línea base hasta hoy, con los registros que ya existen (incluidos los
+ * cargados con fecha pasada). Las curvas se calculan siempre desde los
+ * registros; las fotos alimentan el resumen de portafolio.
+ */
+function recalcularSnapshots_(tx, p) {
+  const c = p.tipo === 'SCRUM' ? curvaScrum_(p) : curvaTradicional_(p);
+  if (c.sinLineaBase) return 0;
+  const hoy = hoy_();
+  const existentes = {};
+  Db.where('Snapshots', { proyectoId: p.id }).forEach(function (x) { existentes[x.fecha] = x; });
+  let n = 0;
+  c.plan.forEach(function (pt, i) {
+    if (pt.fecha < p.fechaInicio || pt.fecha > hoy || (!Calc.esHabil(pt.fecha, c.cal) && pt.fecha !== hoy)) return;
+    const datos = { proyectoId: p.id, fecha: pt.fecha, planAcum: Calc.round(pt.acum, 4), realAcum: Calc.round(c.real[i].acum, 4), enCursoAcum: '',
+      totalLB: Calc.round(c.total, 4), versionId: c.vigente.id, fechaFinProyectada: pt.fecha === hoy ? (c.fechaFinProyectada || '') : '' };
+    if (existentes[pt.fecha]) tx.update('Snapshots', existentes[pt.fecha].id, datos); else tx.insert('Snapshots', datos);
+    n++;
+  });
+  return n;
+}
+
+/**
+ * Activa o desactiva la carga histórica de un proyecto (solo administrador).
+ * Mientras está activa se pueden registrar ejecuciones, inicios y cierres de
+ * sprint, avances y la vigencia de la línea base con fechas pasadas. Todo lo
+ * cargado así queda marcado y auditado. Al desactivarla se recalculan las fotos.
+ */
+function apiCargaHistorica_(q) {
+  Auth.requireAdmin();
+  const p = Db.get('Proyectos', requerido_(q.proyectoId, 'proyecto'));
+  if (!p) throw new Error('Proyecto no encontrado.');
+  if (p.estado === 'Cerrado') throw new Error('El proyecto está cerrado.');
+  const activa = q.activa === true || q.activa === 'true';
+  if (!!p.cargaHistorica === activa) return { activa: activa, sinCambios: true, registros: registrosHistoricos_(p.id) };
+  return Db.tx(function (tx) {
+    const r = tx.update('Proyectos', p.id, { cargaHistorica: activa });
+    tx.append('Auditoria', { fecha: new Date(), email: Auth.email(), tabla: 'Proyectos', registroId: p.id, accion: activa ? 'CARGA_HISTORICA_INICIO' : 'CARGA_HISTORICA_FIN',
+      campo: 'cargaHistorica', antes: String(!activa), despues: String(activa) });
+    const fotos = activa ? 0 : recalcularSnapshots_(tx, r);
+    return { activa: activa, registros: registrosHistoricos_(p.id), fotos: fotos };
+  });
+}
+
+/** Recalcula las fotos diarias de avance del proyecto. */
+function apiRecalcularHistorico_(q) {
+  const pid = requerido_(q.proyectoId, 'proyecto');
+  Auth.require(pid, 'PROY_CONFIG');
+  const p = Db.get('Proyectos', pid);
+  return Db.tx(function (tx) { return { fotos: recalcularSnapshots_(tx, p), registros: registrosHistoricos_(pid) }; });
 }
 
 // ============================================================ dashboard
@@ -824,9 +913,10 @@ function apiGetDashboardTradicional_(q) {
   const incidenciasAbiertas = Db.where('Incidencias', { proyectoId: pid }).filter(function (i) { return i.estado !== 'Resuelta'; }).length;
 
   return {
-    diagnostico: diagnostico, focos: focos, costos: costos ? { cpi: costos.cpi, eac: costos.eac, bac: costos.bac, ac: costos.ac, moneda: costos.moneda, sinPresupuesto: costos.sinPresupuesto } : null,
+    diagnostico: diagnostico, focos: focos, costos: costos ? { cpi: costos.cpi, eac: costos.eac, bac: costos.bac, ac: costos.ac, moneda: costos.moneda, sinPresupuesto: costos.sinPresupuesto, aviso: costos.aviso } : null,
     riesgos: riesgos, incidenciasAbiertas: incidenciasAbiertas,
     proyecto: { id: p.id, nombre: p.nombre, fechaInicio: p.fechaInicio, fechaFinPlan: p.fechaFinPlan, umbralAmarillo: p.umbralAmarillo, umbralRojo: p.umbralRojo },
+    cargaHistorica: !!p.cargaHistorica, registrosHistoricos: registrosHistoricos_(pid),
     hoy: hoy, sinLineaBase: c.sinLineaBase,
     lineaBase: c.vigente ? { version: c.vigente.version, fecha: c.vigente.fecha, versiones: c.versiones.length } : null,
     indicadores: c.indicadores, fechaFinLB: c.fechaFinLB, fechaFinProyectada: c.fechaFinProyectada,

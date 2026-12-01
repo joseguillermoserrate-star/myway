@@ -156,6 +156,9 @@ function contextoProyecto_(p) {
   L.push((p.tipo === 'SCRUM' ? 'Product Owner: ' : 'Jefe de proyecto: ') + r.responsable + (r.facilitador ? ' · Scrum Master: ' + r.facilitador : ''));
   L.push('Periodo: ' + fechaTxt_(p.fechaInicio) + ' a ' + fechaTxt_(p.fechaFinPlan) + ' · Estado: ' + p.estado + ' · Fecha de corte: ' + fechaTxt_(hoy_()));
   if (p.objetivo) L.push('Objetivo: ' + p.objetivo);
+  const nHist = registrosHistoricos_(p.id);
+  if (p.cargaHistorica) L.push('CARGA HISTÓRICA ACTIVA: se están cargando registros con fechas pasadas.');
+  if (nHist) L.push('Incluye ' + nHist + ' registro(s) cargados con fecha pasada (carga histórica, auditados).');
   L.push('');
   if (p.tipo === 'SCRUM') {
     const d = apiGetDashboardScrum_({ proyectoId: p.id });
@@ -164,7 +167,8 @@ function contextoProyecto_(p) {
     const s = d.sprintActual;
     if (s) L.push('Sprint en curso: ' + s.nombre + ' (objetivo: ' + (s.objetivo || '—') + '): ' + s.hechos + ' de ' + s.puntos + ' puntos ejecutados, ' + s.diasRestantes + ' día(s) hábil(es) restante(s)' + (s.agregados ? ', ' + s.agregados + ' puntos agregados durante el sprint' : '') + '.');
     if (d.pronostico.suficiente && d.pronostico.fecha85) L.push('Pronóstico Monte Carlo: 50% de probabilidad de terminar antes del ' + fechaTxt_(d.pronostico.fecha50) + ', 85% antes del ' + fechaTxt_(d.pronostico.fecha85) + '. Puntos pendientes: ' + d.restantes + '.');
-    if (d.velocidad.length) L.push('Velocidad (comprometido/completado): ' + d.velocidad.map(function (v) { return v.sprint + ' ' + v.comprometido + '/' + v.completado; }).join(', ') + '.');
+    if (d.velocidad.length) L.push('Velocidad (comprometido al inicio + agregado durante el sprint / completado): ' + d.velocidad.map(function (v) { return v.sprint + ' ' + v.comprometido + (v.agregado ? '+' + v.agregado : '') + '/' + v.completado; }).join(', ') + '.');
+    if (d.costos && d.costos.aviso) L.push('Aviso de costos: ' + d.costos.aviso);
     if (d.cambios.n) L.push('Cambios de alcance: ' + d.cambios.n + ' (neto ' + (d.cambios.neto > 0 ? '+' : '') + d.cambios.neto + ' puntos), ' + d.cambios.sinVersion + ' sin versionar.');
     if (d.pareto.length) L.push('Motivos de desfase: ' + d.pareto.map(function (m) { return m.motivo + ' (' + m.unidades + ' pts, ' + m.registros + ' vez/veces)'; }).join('; ') + '.');
     if (d.cumplimientoDaily != null) L.push('Cumplimiento del daily: ' + pctTxt_(d.cumplimientoDaily) + '. Impedimentos abiertos: ' + d.impedimentos + '.');
@@ -175,6 +179,7 @@ function contextoProyecto_(p) {
       t.columnas.forEach(function (c) {
         L.push('- ' + c.estado + ': ' + (c.historias.length ? c.historias.map(function (h) {
           return (h.codigo ? h.codigo + ' ' : '') + h.titulo + ' [' + (h.puntos === '' ? '?' : h.puntos) + ' pts' + (h.responsable ? ', ' + h.responsable : '') + (h.vencida ? ', vencida' : '') +
+            (c.estado === 'Ejecutado' ? (h.aceptada ? ', aceptada por el PO' : (t.exigeAceptacion ? ', falta aceptación del PO' : '')) : '') +
             (h.vecesArrastrada ? ', arrastrada ' + h.vecesArrastrada + ' vez/veces' : '') + (h.observacion && c.estado === 'Observado' ? ', observación: ' + h.observacion : '') + ']';
         }).join('; ') : 'ninguna'));
       });
@@ -198,7 +203,7 @@ function contextoProyecto_(p) {
     L.push('Actividades: ' + d.conteo.actividades + ', terminadas ' + d.conteo.finalizadas + ', atrasadas ' + d.conteo.atrasadas + ', vencidas ' + d.conteo.vencidas + '.');
     if (d.focos.length) L.push('Dónde está el atraso: ' + d.focos.map(function (f) { return f.codigoEdt + ' ' + f.nombre + ' (' + (f.responsable || 'sin responsable') + ')'; }).join('; ') + '.');
     if (d.pareto.length) L.push('Motivos de desfase: ' + d.pareto.map(function (m) { return m.motivo + ' (' + m.dias + ' días)'; }).join('; ') + '.');
-    if (d.costos && !d.costos.sinPresupuesto) L.push('Costos: presupuesto ' + d.costos.moneda + ' ' + Math.round(d.costos.bac) + ', estimado al terminar ' + Math.round(d.costos.eac) + (d.costos.cpi != null ? ', índice de costo ' + d.costos.cpi : '') + '.');
+    if (d.costos && !d.costos.sinPresupuesto) L.push('Costos: presupuesto ' + d.costos.moneda + ' ' + Math.round(d.costos.bac) + ', estimado al terminar ' + Math.round(d.costos.eac) + (d.costos.cpi != null ? ', índice de costo ' + d.costos.cpi : '') + '.' + (d.costos.aviso ? ' ' + d.costos.aviso : ''));
     L.push('');
     L.push('FASES:');
     d.fases.forEach(function (f) { L.push('- ' + f.codigoEdt + ' ' + f.nombre + ': real ' + pctTxt_(f.real) + ' vs plan ' + pctTxt_(f.plan) + (f.atrasadas ? ', ' + f.atrasadas + ' atrasada(s)' : '')); });
@@ -561,9 +566,24 @@ const ACCIONES_CONECTOR = {
     const h = resolverHistoria_(p, q.historia);
     const destino = ESTADOS_HISTORIA.filter(function (e) { return normal_(e) === normal_(q.etapa); })[0];
     if (!destino) throw new Error('Etapa inválida. Opciones: ' + ESTADOS_HISTORIA.join(', ') + '.');
-    const r = apiMoverHistoria_({ id: h.id, a: destino, comentario: q.comentario || '', motivoId: q.motivo ? resolverMotivo_(q.motivo) : '' });
+    const r = apiMoverHistoria_({ id: h.id, a: destino, comentario: q.comentario || '', motivoId: q.motivo ? resolverMotivo_(q.motivo) : '', fecha: q.fecha || '' });
     if (r && r.requiereMotivo) return { requiereMotivo: true, mensaje: r.mensaje + ' Vuelve a pedirlo indicando el motivo.', motivosPosibles: listaMotivos_() };
-    return { mensaje: '"' + h.titulo + '" pasó a ' + destino + '.' };
+    return { mensaje: '"' + h.titulo + '" pasó a ' + destino + (q.fecha && q.fecha !== hoy_() ? ' con fecha ' + fechaTxt_(q.fecha) : '') + '.' };
+  },
+
+  aceptarHistoria: function (q) {
+    const p = proyectoScrumConector_(q.proyecto);
+    const h = resolverHistoria_(p, q.historia);
+    const aceptar = q.aceptar !== false;
+    apiAceptarHistoria_({ id: h.id, aceptar: aceptar });
+    return { mensaje: '"' + h.titulo + '" ' + (aceptar ? 'aceptada por el Product Owner.' : 'ya no figura como aceptada.') };
+  },
+
+  cargaHistorica: function (q) {
+    const p = resolverProyecto_(q.proyecto);
+    const r = apiCargaHistorica_({ proyectoId: p.id, activa: q.activar !== false });
+    if (r.activa) return { mensaje: 'Carga histórica ' + (r.sinCambios ? 'ya estaba activa' : 'activada') + ' en ' + p.nombre + '. Ahora puedes indicar "fecha" al iniciar y cerrar sprints, mover historias, reportar avance y fijar desde cuándo rige la línea base. Todo queda marcado como carga histórica.' };
+    return { mensaje: 'Carga histórica ' + (r.sinCambios ? 'ya estaba desactivada' : 'desactivada') + ' en ' + p.nombre + '. ' + r.registros + ' registro(s) con fecha pasada' + (r.fotos ? '; se recalcularon ' + r.fotos + ' foto(s) diarias de avance' : '') + '.' };
   },
 
   crearHistoria: function (q) {
@@ -628,8 +648,8 @@ const ACCIONES_CONECTOR = {
     const p = resolverProyecto_(q.proyecto);
     if (p.tipo !== 'TRADICIONAL') throw new Error('El reporte de avance por porcentaje es para proyectos tradicionales. En Scrum, mueve la historia de etapa.');
     const a = resolverActividad_(p, q.actividad);
-    const r = apiReportarAvance_({ actividadId: a.id, avancePct: q.avancePct, comentario: q.comentario || '', motivoId: q.motivo ? resolverMotivo_(q.motivo) : '' });
+    const r = apiReportarAvance_({ actividadId: a.id, avancePct: q.avancePct, comentario: q.comentario || '', motivoId: q.motivo ? resolverMotivo_(q.motivo) : '', fecha: q.fecha || '' });
     if (r && r.requiereMotivo) return { requiereMotivo: true, mensaje: (r.mensaje || 'La actividad va atrasada: indica el motivo del desfase.') + ' Vuelve a pedirlo indicando el motivo.', motivosPosibles: listaMotivos_() };
-    return { mensaje: a.codigoEdt + ' ' + a.nombre + ': avance registrado en ' + q.avancePct + '%.' };
+    return { mensaje: a.codigoEdt + ' ' + a.nombre + ': avance registrado en ' + q.avancePct + '%' + (q.fecha && q.fecha !== hoy_() ? ' con fecha ' + fechaTxt_(q.fecha) : '') + '.' };
   }
 };

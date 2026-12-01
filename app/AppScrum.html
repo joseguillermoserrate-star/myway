@@ -5,7 +5,7 @@
 (function () {
   'use strict';
   const A = window.App, U = A.ui, esc = U.esc, f = U.fmtFecha;
-  const COLOR = { plan: '#257de0', real: '#f47230', alcance: '#9a9a9a', comp: '#9dc8f7' };
+  const COLOR = { plan: '#257de0', real: '#f47230', alcance: '#9a9a9a', comp: '#9dc8f7', agregado: '#f6b26b' };
   const ETAPAS = ['Planificado', 'En Progreso', 'Ejecutado', 'Observado'];
   const charts = {};
 
@@ -20,6 +20,13 @@
     return { grid: { display: false }, ticks: { color: '#64748b', maxRotation: 0, autoSkip: true, maxTicksLimit: 8, callback: function (v) { return typeof labels[v] === 'string' && /^\d{4}-/.test(labels[v]) ? f(labels[v]).substring(0, 5) : labels[v]; } } };
   }
   const tooltip = { backgroundColor: '#1e293b', padding: 10, boxWidth: 8, boxHeight: 8 };
+
+  /** Campo "¿Cuándo fue?" para registrar la fecha real (siempre unos días atrás; meses atrás con carga histórica). */
+  function campoFecha(etiqueta, minimo) {
+    return '<div style="margin-top:10px"><label>' + esc(etiqueta) + '</label><input type="date" name="fecha" value="' + hoyStr() + '" max="' + hoyStr() + '"' + (minimo ? ' min="' + esc(minimo) + '"' : '') + ' style="width:auto"></div>';
+  }
+  /** Índice del último valor no nulo (para dibujar el punto actual aunque haya un solo día de datos). */
+  function ultimoIndice(arr) { for (let i = arr.length - 1; i >= 0; i--) if (arr[i] != null) return i; return -1; }
 
   // ============================================================ DASHBOARD
   A.tabs['SCRUM.dashboard'] = function (body, det) {
@@ -48,7 +55,7 @@
       const fin = pr.suficiente && pr.fecha85 ? f(pr.fecha85) : (d.fechaFinProyectada ? f(d.fechaFinProyectada) : '—');
       const finSub = pr.suficiente && pr.fecha85 ? 'con 85% de probabilidad' + (pr.probabilidadFin != null ? ' · ' + Math.round(pr.probabilidadFin * 100) + '% de llegar al ' + f(d.fechaFinLB) : '')
         : (pr.suficiente === false ? 'pronóstico con ' + (2 - pr.sprintsCerrados) + ' sprint(s) cerrado(s) más' : 'comprometido ' + f(d.fechaFinLB));
-      body.innerHTML =
+      body.innerHTML = A.avisoHistorico(d) + (d.costos && d.costos.aviso ? '<div class="card" style="margin-bottom:12px;padding:10px 16px;background:#fff7ed">⚠ ' + esc(d.costos.aviso) + '</div>' : '') +
         '<div class="diag ' + dg.nivel + '"><div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><h2>' + esc(dg.titulo) + '</h2>' +
           '<button class="link small" data-claude="estado" style="white-space:nowrap" title="Pide a tu Claude un análisis para gerencia">✦ Analizar con Claude</button></div>' + (dg.detalle ? '<div>' + esc(dg.detalle) + '</div>' : '') + '</div>' +
         '<div class="kpis">' +
@@ -66,8 +73,9 @@
           '<div class="card"><div class="page-head" style="margin-bottom:6px"><h3>Burnup' + U.ayuda('La línea gris es el alcance comprometido: si sube, entraron historias nuevas. La azul es lo ejecutado. Cuando se juntan, se terminó.') + '</h3>' +
             '<div class="legend small">' + A.graficos.leyenda(COLOR.alcance, 'Alcance', true) + A.graficos.leyenda(COLOR.plan, 'Ejecutado') + '</div></div>' +
             '<div style="position:relative;height:230px"><canvas id="cvBurnup" role="img" aria-label="Burnup de alcance y puntos ejecutados"></canvas></div></div>' +
-          '<div class="card"><div class="page-head" style="margin-bottom:6px"><h3>Velocidad' + U.ayuda('Puntos comprometidos y completados en cada sprint cerrado. La velocidad alimenta el pronóstico de fin.') + '</h3>' +
+          '<div class="card"><div class="page-head" style="margin-bottom:6px"><h3>Velocidad' + U.ayuda('Puntos comprometidos al iniciar cada sprint, puntos agregados durante el sprint (cambios de alcance) y puntos completados. La velocidad alimenta el pronóstico de fin.') + '</h3>' +
             '<div class="legend small"><span style="display:inline-flex;align-items:center;gap:6px;margin-left:14px"><i style="width:10px;height:10px;border-radius:2px;background:' + COLOR.comp + '"></i>Comprometido</span>' +
+            (d.velocidad.some(function (v) { return v.agregado; }) ? '<span style="display:inline-flex;align-items:center;gap:6px;margin-left:14px"><i style="width:10px;height:10px;border-radius:2px;background:' + COLOR.agregado + '"></i>Agregado</span>' : '') +
             '<span style="display:inline-flex;align-items:center;gap:6px;margin-left:14px"><i style="width:10px;height:10px;border-radius:2px;background:' + COLOR.plan + '"></i>Completado</span></div></div>' +
             (d.velocidad.length ? '<div style="position:relative;height:230px"><canvas id="cvVel" role="img" aria-label="Velocidad por sprint"></canvas></div>' : '<p class="muted" style="padding:40px 0;text-align:center">Aparece al cerrar el primer sprint.</p>') + '</div>' +
         '</div>' +
@@ -101,11 +109,14 @@
     if (!cv || !window.Chart) return;
     destruir('burnup');
     const labels = serie.map(function (x) { return x.fecha; });
+    const alc = serie.map(function (x) { return x.alcance; }), hec = serie.map(function (x) { return x.hecho; });
+    // Se marca el último dato de cada serie: con un solo día de datos la línea todavía no existe, pero el punto sí se ve
+    const punto = function (arr) { const u = ultimoIndice(arr); return function (c) { return c.dataIndex === u ? 4 : 0; }; };
     charts.burnup = new Chart(cv, {
       type: 'line',
       data: { labels: labels, datasets: [
-        { label: 'Alcance', data: serie.map(function (x) { return x.alcance; }), borderColor: COLOR.alcance, borderDash: [5, 4], borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, stepped: true },
-        { label: 'Ejecutado', data: serie.map(function (x) { return x.hecho; }), borderColor: COLOR.plan, backgroundColor: COLOR.plan, borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, stepped: true }
+        { label: 'Alcance', data: alc, borderColor: COLOR.alcance, backgroundColor: COLOR.alcance, borderDash: [5, 4], borderWidth: 2, pointRadius: punto(alc), pointHoverRadius: 4, stepped: true },
+        { label: 'Ejecutado', data: hec, borderColor: COLOR.plan, backgroundColor: COLOR.plan, borderWidth: 2, pointRadius: punto(hec), pointHoverRadius: 5, stepped: true }
       ] },
       options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
         scales: { x: eje(labels), y: { min: 0, grid: { color: '#eef2f7' }, border: { display: false }, ticks: { color: '#64748b', precision: 0 } } },
@@ -121,12 +132,14 @@
     charts.vel = new Chart(cv, {
       type: 'bar',
       data: { labels: v.map(function (x) { return x.sprint; }), datasets: [
-        { label: 'Comprometido', data: v.map(function (x) { return x.comprometido; }), backgroundColor: COLOR.comp, borderRadius: 4, maxBarThickness: 26 },
-        { label: 'Completado', data: v.map(function (x) { return x.completado; }), backgroundColor: COLOR.plan, borderRadius: 4, maxBarThickness: 26 }
+        { label: 'Comprometido', data: v.map(function (x) { return x.comprometido; }), backgroundColor: COLOR.comp, stack: 'alcance', maxBarThickness: 26 },
+        { label: 'Agregado', data: v.map(function (x) { return x.agregado || 0; }), backgroundColor: COLOR.agregado, stack: 'alcance', borderRadius: { topLeft: 4, topRight: 4 }, maxBarThickness: 26 },
+        { label: 'Completado', data: v.map(function (x) { return x.completado; }), backgroundColor: COLOR.plan, stack: 'hecho', borderRadius: 4, maxBarThickness: 26 }
       ] },
       options: { responsive: true, maintainAspectRatio: false, animation: false,
-        scales: { x: { grid: { display: false }, ticks: { color: '#64748b' } }, y: { min: 0, grid: { color: '#eef2f7' }, border: { display: false }, ticks: { color: '#64748b', precision: 0 } } },
-        plugins: { legend: { display: false }, tooltip: Object.assign({ callbacks: { label: function (c) { return ' ' + c.dataset.label + ': ' + c.parsed.y + ' pts'; } } }, tooltip) } }
+        scales: { x: { stacked: true, grid: { display: false }, ticks: { color: '#64748b' } }, y: { stacked: true, min: 0, grid: { color: '#eef2f7' }, border: { display: false }, ticks: { color: '#64748b', precision: 0 } } },
+        plugins: { legend: { display: false }, tooltip: Object.assign({ filter: function (it) { return it.parsed.y !== 0 || it.dataset.label !== 'Agregado'; },
+          callbacks: { label: function (c) { return ' ' + c.dataset.label + ': ' + c.parsed.y + ' pts'; } } }, tooltip) } }
     });
   }
 
@@ -149,6 +162,7 @@
             '<div class="bar"><span style="width:' + (total ? hechos / total * 100 : 0) + '%"></span></div></div>' +
           '<select id="selSpr" aria-label="Sprint" style="width:auto">' + U.opciones(t.sprints.map(function (x) { return { v: x.id, t: x.nombre + (x.estado === 'Activo' ? ' (en curso)' : '') }; }), s.id) + '</select></div></div>' +
         (s.estado === 'Planificado' ? '<div class="card" style="margin-bottom:12px;padding:10px 16px;background:var(--scrum-soft)">Este sprint aún no empezó. Inícialo en la pestaña Sprints para mover las tarjetas.</div>' : '') +
+        (t.cargaHistorica ? '<div class="card" style="margin-bottom:12px;padding:10px 16px;background:#fff7ed">🕘 <b>Carga histórica activa.</b> Abre cada tarjeta para moverla indicando la fecha real en que ocurrió.</div>' : '') +
         '<div class="kanban">' + t.columnas.map(function (c) {
           return '<div class="kcol" data-col="' + esc(c.estado) + '"><header><span>' + esc(c.estado) + ' <span class="muted">' + c.historias.length + '</span></span><span class="small muted">' + c.puntos + ' pts</span></header>' +
             c.historias.map(tarjeta).join('') + '</div>';
@@ -160,7 +174,7 @@
       body.querySelectorAll('.kcard').forEach(function (el) {
         const h = cards[el.getAttribute('data-h')];
         el.onclick = function () { modalTarjeta(pid, t, h); };
-        if (h.puedeMover || t.permisos.observar) {
+        if ((h.puedeMover || t.permisos.observar) && !t.cargaHistorica) {
           el.setAttribute('draggable', 'true');
           el.addEventListener('dragstart', function (e) { e.dataTransfer.setData('text/plain', h.id); e.dataTransfer.effectAllowed = 'move'; });
         }
@@ -189,6 +203,7 @@
         (h.estado !== 'Ejecutado' && h.estado !== 'Planificado' ? '<span title="Días hábiles en esta etapa" style="' + (h.diasEnEstado > umbral ? 'color:var(--amarillo);font-weight:600' : '') + '">⏱ ' + h.diasEnEstado + 'd</span>' : '') +
         (h.vecesArrastrada ? '<span title="Veces que pasó al siguiente sprint">↻' + h.vecesArrastrada + '</span>' : '') +
         (h.impedimento && h.estado !== 'Ejecutado' ? '<span title="' + esc(h.impedimento) + '" style="color:var(--rojo)">⛔</span>' : '') +
+        (h.estado === 'Ejecutado' && h.aceptada ? '<span title="Aceptada por el Product Owner" style="color:var(--verde);font-weight:600">✔ PO</span>' : '') +
         (h.fechaFinPlan ? '<span style="margin-left:auto">' + f(h.fechaFinPlan).substring(0, 5) + '</span>' : '') +
       '</div></div>';
   }
@@ -197,7 +212,7 @@
   function mover(pid, t, h, a, extra) {
     if (a === 'Observado' && !(extra && extra.comentario)) {
       U.modal('¿Qué se observó?', '<p class="muted small">La historia vuelve al equipo y sus puntos dejan de contar como ejecutados.</p><textarea name="comentario" required minlength="5" placeholder="Por ejemplo: no se ve bien en el celular"></textarea>',
-        { okText: 'Marcar observada', onOk: function (root) { return mover(pid, t, h, a, { comentario: U.leerForm(root).comentario }); } });
+        { okText: 'Marcar observada', onOk: function (root) { return mover(pid, t, h, a, Object.assign({}, extra || {}, { comentario: U.leerForm(root).comentario })); } });
       return Promise.resolve(false);
     }
     return A.api('moverHistoria', Object.assign({ id: h.id, a: a, actualizado: h.actualizado }, extra || {})).then(function (r) {
@@ -205,7 +220,7 @@
         U.modal('Ejecutada con atraso', '<p>' + esc(r.mensaje) + '</p><div class="form"><div class="full"><label>Motivo *</label><select name="motivoId" required>' +
           U.opciones(t.motivos.map(function (m) { return { v: m.id, t: m.motivo }; }), '', true) + '</select></div>' +
           '<div class="full"><label>Comentario</label><input type="text" name="comentario" maxlength="300"></div></div>',
-          { okText: 'Guardar', onOk: function (root) { const d = U.leerForm(root); return mover(pid, t, h, a, d); } });
+          { okText: 'Guardar', onOk: function (root) { const d = U.leerForm(root); return mover(pid, t, h, a, Object.assign({}, extra || {}, d)); } });
         return false;
       }
       U.toast(a === 'Ejecutado' ? '¡Historia ejecutada!' : 'Movida a ' + a, 'ok');
@@ -222,13 +237,24 @@
         '<div class="small muted" style="margin-bottom:8px">' + esc(full.codigo || full.id) + ' · ' + esc(full.estado) + ' · ' + (full.puntos === '' ? 'sin estimar' : full.puntos + ' pts') +
           (full.responsable ? ' · ' + esc(full.responsable) : '') + '</div>' +
         historiaTexto(full) + tareasHtml(full, h.puedeMover) +
+        (h.estado === 'Ejecutado' && (t.permisos.aceptar || h.aceptada || t.exigeAceptacion) ? '<div style="margin-top:12px" class="small">' +
+          (h.aceptada ? '<span style="color:var(--verde);font-weight:600">✔ Aceptada por el Product Owner</span>' : '<span class="muted">' + (t.exigeAceptacion ? 'Falta la aceptación del Product Owner para que cuente en la velocidad.' : 'Aún no la acepta el Product Owner.') + '</span>') +
+          (t.permisos.aceptar && t.sprint.estado === 'Activo' ? ' <button class="small" id="btnAceptar">' + (h.aceptada ? 'Quitar aceptación' : 'Aceptar historia') + '</button>' : '') + '</div>' : '') +
         (botones.length ? '<div style="margin-top:14px"><label>Mover a</label><div class="btn-row">' + botones.map(function (e) {
           return '<button data-mv="' + esc(e) + '"' + (e === 'Ejecutado' ? ' class="primary"' : '') + '>' + esc(e) + '</button>';
-        }).join('') + '</div></div>' : ''),
+        }).join('') + '</div>' + (t.cargaHistorica || t.diasRetroactivos ? campoFecha(t.cargaHistorica ? 'Fecha real del movimiento (carga histórica)' : '¿Fue otro día? Fecha real (hasta ' + t.diasRetroactivos + ' día(s) hábil(es) atrás)', t.cargaHistorica ? (t.sprint.inicioEfectivo || t.sprint.fechaInicio) : '') : '') + '</div>' : ''),
         { extra: b.permisos.editar ? [{ texto: 'Editar historia', onClick: function (mm, cerrar) { cerrar(); modalHistoria(pid, b, full, 'tablero'); } }] : [] });
       m.querySelectorAll('[data-mv]').forEach(function (btn) {
-        btn.onclick = function () { m.remove(); mover(pid, t, h, btn.getAttribute('data-mv')); };
+        btn.onclick = function () {
+          const fi = m.querySelector('input[name="fecha"]');
+          const fecha = fi && fi.value && fi.value !== hoyStr() ? fi.value : '';
+          m.remove(); mover(pid, t, h, btn.getAttribute('data-mv'), fecha ? { fecha: fecha } : null);
+        };
       });
+      const ba = m.querySelector('#btnAceptar');
+      if (ba) ba.onclick = function () {
+        A.api('aceptarHistoria', { id: h.id, aceptar: !h.aceptada }).then(function () { m.remove(); U.toast(h.aceptada ? 'Aceptación retirada' : 'Historia aceptada', 'ok'); recargar(pid, 'tablero', { sprintId: t.sprint.id }); }).catch(U.err);
+      };
       enlazarTareas(m, full, function () { m.remove(); modalTarjeta(pid, t, h); });
     }).catch(U.err);
   }
@@ -660,10 +686,11 @@
       });
       on('btnIni', function () {
         U.modal('Iniciar ' + s.nombre, '<p>Se comprometen <b>' + pts + ' puntos</b> en ' + d.historias.length + ' historia(s).' + (cap.alerta ? ' <span style="color:var(--amarillo)">' + esc(cap.alerta) + '</span>' : '') + '</p>' +
-          '<label>Objetivo del sprint (Sprint Goal) *</label><textarea name="objetivo" required minlength="5" maxlength="500" placeholder="¿Qué valor entrega este sprint?">' + esc(s.objetivo) + '</textarea>',
-          { okText: 'Iniciar', onOk: function (root) { return A.api('iniciarSprint', { id: s.id, objetivo: U.leerForm(root).objetivo }).then(function () { U.toast('Sprint iniciado', 'ok'); recargar(pid, 'tablero', { sprintId: s.id }); }); } });
+          '<label>Objetivo del sprint (Sprint Goal) *</label><textarea name="objetivo" required minlength="5" maxlength="500" placeholder="¿Qué valor entrega este sprint?">' + esc(s.objetivo) + '</textarea>' +
+          (det.proyecto.cargaHistorica ? campoFecha('Fecha real de inicio (carga histórica)', '') : ''),
+          { okText: 'Iniciar', onOk: function (root) { const v = U.leerForm(root); return A.api('iniciarSprint', { id: s.id, objetivo: v.objetivo, fecha: v.fecha || '' }).then(function () { U.toast('Sprint iniciado', 'ok'); recargar(pid, 'tablero', { sprintId: s.id }); }); } });
       });
-      on('btnCerrarS', function () { modalCerrarSprint(pid, d); });
+      on('btnCerrarS', function () { modalCerrarSprint(pid, d, det); });
       body.querySelectorAll('[data-fecha]').forEach(function (inp) {
         inp.onchange = function () { A.api('asignarHistoriaSprint', { historiaId: inp.getAttribute('data-fecha'), sprintId: s.id, fechaFinPlan: inp.value }).then(function () { U.toast('Fecha comprometida actualizada', 'ok'); }).catch(function (e) { U.err(e); refrescar(); }); };
       });
@@ -722,22 +749,24 @@
     });
   }
 
-  function modalCerrarSprint(pid, d) {
-    const pend = d.historias.filter(function (h) { return h.estado !== 'Ejecutado'; });
-    const hechos = d.historias.filter(function (h) { return h.estado === 'Ejecutado'; }).reduce(function (a, h) { return a + (Number(h.puntos) || 0); }, 0);
+  function modalCerrarSprint(pid, d, det) {
+    const terminada = function (h) { return h.estado === 'Ejecutado' && (!d.exigeAceptacion || h.aceptada); };
+    const pend = d.historias.filter(function (h) { return !terminada(h); });
+    const hechos = d.historias.filter(terminada).reduce(function (a, h) { return a + (Number(h.puntos) || 0); }, 0);
     U.modal('Cerrar ' + d.sprint.nombre,
       '<div class="kpis" style="margin-bottom:12px">' + kpi('Completado', hechos + ' pts', 'de ' + (d.sprint.puntosComprometidos || 0) + ' comprometidos') + kpi('Sin terminar', String(pend.length), 'historia(s)') + '</div>' +
       (pend.length ? '<p class="small">Las historias sin terminar pasan solas al siguiente sprint. Indica por qué no se terminaron (alimenta el análisis de desfases):</p>' +
         pend.map(function (h) {
-          return '<div style="padding:8px 0;border-top:1px solid #f1f5f9"><div><b>' + esc(h.titulo) + '</b> <span class="muted small">· ' + esc(h.estado) + ' · ' + h.puntos + ' pts</span></div>' +
+          return '<div style="padding:8px 0;border-top:1px solid #f1f5f9"><div><b>' + esc(h.titulo) + '</b> <span class="muted small">· ' + esc(h.estado) + (h.estado === 'Ejecutado' ? ' sin aceptar' : '') + ' · ' + h.puntos + ' pts</span></div>' +
             '<div class="form" style="margin-top:6px"><div><select name="m_' + esc(h.id) + '" required>' + U.opciones(d.motivos.map(function (m) { return { v: m.id, t: m.motivo }; }), '', true) + '</select></div>' +
             '<div><input type="text" name="c_' + esc(h.id) + '" maxlength="300" placeholder="Comentario (opcional)"></div></div></div>';
         }).join('') : '<p>¡Todo el compromiso se completó!</p>') +
+      (det && det.proyecto.cargaHistorica ? campoFecha('Fecha real de cierre (carga histórica)', d.sprint.inicioEfectivo || d.sprint.fechaInicio) : '') +
       '<p class="hint">Después registra la review y la retrospectiva en la pestaña Eventos.</p>',
       { okText: 'Cerrar sprint', onOk: function (root) {
           const v = U.leerForm(root), motivos = {}, comentarios = {};
           pend.forEach(function (h) { motivos[h.id] = v['m_' + h.id]; comentarios[h.id] = v['c_' + h.id]; });
-          return A.api('cerrarSprint', { id: d.sprint.id, motivos: motivos, comentarios: comentarios }).then(function (r) {
+          return A.api('cerrarSprint', { id: d.sprint.id, motivos: motivos, comentarios: comentarios, fecha: v.fecha || '' }).then(function (r) {
             U.toast(d.sprint.nombre + ' cerrado: ' + r.completados + ' pts' + (r.arrastradas ? ' · ' + r.arrastradas + ' historia(s) pasan a ' + r.siguiente : ''), 'ok');
             recargar(pid, 'eventos');
           });
@@ -776,7 +805,7 @@
             (d.diasTardio && !mio ? '<div><label>Día</label><select name="fecha">' + U.opciones(d.dias.filter(function (x) { return x <= d.hoy; }).slice(-(d.diasTardio + 1)).reverse().map(function (x) { return { v: x, t: x === d.hoy ? 'Hoy' : f(x) + ' (tardío)' }; }), d.hoy) + '</select></div>' : '<div></div>') +
             '<div style="align-self:end;text-align:right"><button class="primary" id="btnDaily">Guardar daily</button></div></div>') + '</div>' : '') +
         '<div class="card"><div class="page-head" style="margin-bottom:8px"><h3>Seguimiento del sprint' + U.ayuda('Verde: registró a tiempo · ámbar: tarde · círculo rojo: no registró · gris: ausente · ⚑: reportó impedimento.') + '</h3>' +
-          '<div class="legend small"><span style="margin-left:12px"><i class="dot ok"></i> a tiempo</span><span style="margin-left:12px"><i class="dot tarde"></i> tarde</span><span style="margin-left:12px"><i class="dot falta"></i> faltó</span><span style="margin-left:12px"><i class="dot ausente"></i> ausente</span></div></div>' +
+          '<div class="legend small"><span style="margin-left:12px"><i class="dot ok"></i> a tiempo</span><span style="margin-left:12px"><i class="dot tarde"></i> tarde</span><span style="margin-left:12px"><i class="dot falta"></i> faltó</span><span style="margin-left:12px"><i class="dot ausente"></i> ausente</span><span style="margin-left:12px"><i class="dot previo"></i> antes de registrar el proyecto</span></div></div>' +
           '<div class="table-wrap"><table class="dgrid small"><thead><tr><th>Persona</th>' + d.dias.map(function (x) { return '<th' + (x === d.hoy ? ' style="color:var(--primary)"' : '') + '>' + diaN(x) + '</th>'; }).join('') + '<th>Al día</th></tr></thead><tbody>' +
             '<tr><td class="muted">Reunión</td>' + d.reuniones.map(function (r) { return '<td>' + (r.realizado === true ? '✓' : r.realizado === false ? '✗' : (r.fecha < d.hoy ? '<span class="muted">·</span>' : '')) + '</td>'; }).join('') + '<td></td></tr>' +
             d.filas.map(function (p) {

@@ -730,7 +730,10 @@
           '<div class="muted small">' + esc(pr.id) + ' · ' + esc(d.resumen.responsable) + ' · ' + fmtFecha(pr.fechaInicio) + ' → ' + fmtFecha(pr.fechaFinPlan) + '</div></div>' +
           '<div class="btn-row"><span class="tag ' + tipoClase(tipo) + '">' + tipoNombre(tipo) + '</span>' +
           '<span class="tag gris">' + esc(pr.estado) + '</span>' +
-          (d.permisos.rol ? '<span class="tag">' + esc(d.permisos.rol) + '</span>' : '') + '</div></div>' +
+          (d.permisos.rol ? '<span class="tag">' + esc(d.permisos.rol) + '</span>' : '') +
+          (pr.cargaHistorica ? '<span class="tag" style="background:#ffedd5;color:#9a3412">🕘 Carga histórica</span>' : '') +
+          (d.permisos.admin && pr.estado !== 'Cerrado' ? '<button class="small" id="btnHist" title="Registrar un proyecto que ya estaba en ejecución, con sus fechas reales">' + (pr.cargaHistorica ? 'Terminar carga histórica' : 'Carga histórica') + '</button>' : '') +
+          '</div></div>' +
         '<div class="tabs">' + tabs.filter(function (t) { return !t[2]; }).map(function (t) {
           return '<button class="' + (t[0] === tab ? 'on' : '') + '" data-tab="' + t[0] + '">' + esc(t[1]) + '</button>';
         }).join('') + (function () {
@@ -745,6 +748,8 @@
       $view.querySelectorAll('[data-tab]').forEach(function (b) {
         b.onclick = function () { go('proyecto', { id: pr.id, tab: b.getAttribute('data-tab') }); };
       });
+      const bh = document.getElementById('btnHist');
+      if (bh) bh.onclick = function () { modalCargaHistorica(pr); };
       const bm = document.getElementById('btnTabMas');
       if (bm) bm.onclick = function (e) {
         e.stopPropagation();
@@ -1181,7 +1186,33 @@
     });
   }
 
+  /** Aviso en los dashboards: carga histórica activa o registros cargados con fecha pasada. */
+  function avisoHistorico(d) {
+    if (d.cargaHistorica) {
+      return '<div class="card" style="margin-bottom:12px;padding:10px 16px;background:#fff7ed">🕘 <b>Carga histórica activa.</b> Se están cargando registros con fechas pasadas' +
+        (d.registrosHistoricos ? ' (' + d.registrosHistoricos + ' hasta ahora)' : '') + '. Al terminar, el administrador la desactiva y las gráficas quedan recalculadas.</div>';
+    }
+    return d.registrosHistoricos ? '<p class="small muted" style="margin:0 0 10px">🕘 Incluye ' + d.registrosHistoricos + ' registro(s) cargados con fecha pasada (carga histórica, auditados).</p>' : '';
+  }
+
+  /** El administrador activa o termina la carga histórica de un proyecto en ejecución. */
+  function modalCargaHistorica(pr) {
+    const activar = !pr.cargaHistorica;
+    modal(activar ? 'Cargar la historia del proyecto' : 'Terminar la carga histórica',
+      activar ? '<p>Úsalo para registrar un proyecto que <b>ya estaba en ejecución</b>. Mientras la carga histórica está activa se pueden registrar con su <b>fecha real</b>:</p>' +
+        '<ul class="small" style="margin:0 0 10px 18px;padding:0"><li>el inicio y el cierre de sprints pasados,</li><li>la ejecución de cada historia,</li><li>el avance de las actividades,</li><li>desde cuándo rige la línea base.</li></ul>' +
+        '<p class="small muted">Carga los datos en orden cronológico. Todo lo registrado con fecha pasada queda marcado y en la auditoría. El cumplimiento del daily solo cuenta desde el día en que el proyecto se registró en MyWay.</p>'
+        : '<p>Desde ahora solo se podrán registrar fechas de los últimos días. Se recalculan las fotos diarias de avance con todo lo cargado.</p>',
+      { okText: activar ? 'Activar carga histórica' : 'Terminar carga', onOk: function () {
+          return api('cargaHistorica', { proyectoId: pr.id, activa: activar }).then(function (r) {
+            toast(activar ? 'Carga histórica activada' : 'Carga terminada: ' + r.registros + ' registro(s) con fecha pasada' + (r.fotos ? ', ' + r.fotos + ' fotos recalculadas' : ''), 'ok');
+            go('proyecto', { id: pr.id, tab: S.params && S.params.tab });
+          });
+        } });
+  }
+
   window.App = {
+    avisoHistorico: avisoHistorico,
     go: go, api: api, tabs: TAB_RENDER, S: S,
     ui: { ayuda: ayuda, validarCampos: validarCampos, esc: esc, fmtFecha: fmtFecha, pct: pct, toast: toast, err: err, modal: modal, leerForm: leerForm,
       opciones: opciones, el: el, cargarUsuarios: cargarUsuarios, semaforo: semaforo, barraAvance: barraAvance, debounce: debounce },

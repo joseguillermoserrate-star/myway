@@ -45,7 +45,12 @@ const HERRAMIENTAS = [
       fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Solo para completar un daily atrasado (aaaa-mm-dd).') }, ESCRITURA, 'registrarDaily'],
   ['mover_historia', 'Mover historia de etapa', 'Mueve una historia del sprint en curso a otra etapa del tablero. Si se ejecuta con atraso, la app pide el motivo del desfase. Confirma con la persona antes de moverla.',
     { proyecto, historia: z.string().min(1), etapa: z.enum(['Planificado', 'En Progreso', 'Ejecutado', 'Observado']),
-      comentario: z.string().optional().describe('Obligatorio para "Observado": qué se observó.'), motivo: z.string().optional().describe('Motivo del desfase, si la app lo pide.') }, ESCRITURA, 'moverHistoria'],
+      comentario: z.string().optional().describe('Obligatorio para "Observado": qué se observó.'), motivo: z.string().optional().describe('Motivo del desfase, si la app lo pide.'),
+      fecha: fecha('Fecha real (aaaa-mm-dd) si fue otro día. Hasta pocos días atrás siempre; meses atrás solo con la carga histórica activa. Por defecto hoy.') }, ESCRITURA, 'moverHistoria'],
+  ['aceptar_historia', 'Aceptar historia (Product Owner)', 'El Product Owner acepta una historia ejecutada (o retira la aceptación con aceptar: false). Si Ajustes lo exige, solo las aceptadas cuentan para la velocidad y las demás pasan al siguiente sprint. Confirma antes.',
+    { proyecto, historia, aceptar: z.boolean().optional().describe('Por defecto true.') }, ESCRITURA, 'aceptarHistoria'],
+  ['carga_historica', 'Carga histórica del proyecto', 'Activa o desactiva la carga histórica de un proyecto que ya estaba en ejecución (solo administrador). Con ella activa se pueden registrar con fechas pasadas el inicio y cierre de sprints, la ejecución de historias, el avance de actividades y desde cuándo rige la línea base. Todo queda marcado y auditado. Al desactivarla se recalculan las fotos de avance. Confirma antes.',
+    { proyecto, activar: z.boolean().optional().describe('true para activar (por defecto), false para terminar la carga.') }, ESCRITURA, 'cargaHistorica'],
   ['crear_historia', 'Crear historia de usuario', 'Crea una historia en el backlog de un proyecto Scrum (si quien la crea no es el Product Owner, queda como borrador). Muestra la historia a la persona y confirma antes de crearla.',
     { proyecto, titulo: z.string().min(3), como: z.string().optional().describe('Tipo de usuario.'), quiero: z.string().optional(), para: z.string().optional(),
       criterios: z.string().optional().describe('Criterios de aceptación, uno por línea.'), puntos: PUNTOS.optional(),
@@ -95,10 +100,12 @@ const HERRAMIENTAS = [
   ['capacidad_sprint', 'Capacidad del sprint', 'Registra los días disponibles de cada persona en un sprint. Solo administrador o líder. Confirma antes.',
     { proyecto, sprint: z.string().min(1), capacidad: z.array(z.object({ persona: z.string(), dias: z.number().min(0) })) }, ESCRITURA, 'capacidadSprint'],
   ['iniciar_sprint', 'Iniciar sprint', 'Inicia el sprint planificado (por defecto el siguiente). Requiere objetivo y historias estimadas. Desde ese momento, agregar o quitar historias es cambio de alcance. Solo administrador o líder. Confirma antes.',
-    { proyecto, sprint: z.string().optional().describe('Por defecto "siguiente".'), objetivo: z.string().optional().describe('Sprint Goal (obligatorio si el sprint no lo tiene).') }, ESCRITURA, 'iniciarSprint'],
+    { proyecto, sprint: z.string().optional().describe('Por defecto "siguiente".'), objetivo: z.string().optional().describe('Sprint Goal (obligatorio si el sprint no lo tiene).'),
+      fecha: fecha('Fecha real de inicio (aaaa-mm-dd), para cargar sprints pasados. Por defecto hoy.') }, ESCRITURA, 'iniciarSprint'],
   ['cerrar_sprint', 'Cerrar sprint', 'Cierra el sprint en curso. Lo no terminado pasa solo al siguiente sprint y exige motivo del desfase: si falta, la app devuelve las historias pendientes y los motivos posibles para preguntarle a la persona. Solo administrador o líder. Confirma antes.',
     { proyecto, sprint: z.string().optional().describe('Por defecto "actual".'), motivo: z.string().optional().describe('Motivo para todas las historias no terminadas.'),
-      motivos: z.array(z.object({ historia: z.string(), motivo: z.string(), comentario: z.string().optional() })).optional().describe('Motivo por historia.') }, ESCRITURA, 'cerrarSprint'],
+      motivos: z.array(z.object({ historia: z.string(), motivo: z.string(), comentario: z.string().optional() })).optional().describe('Motivo por historia.'),
+      fecha: fecha('Fecha real de cierre (aaaa-mm-dd), para cargar sprints pasados. Por defecto hoy.') }, ESCRITURA, 'cerrarSprint'],
   // ---------------------------------------------------------- daily
   ['marcar_reunion_daily', 'Marcar reunión del daily', 'Marca si la reunión del daily de un día se realizó, con una nota opcional. Confirma antes.',
     { proyecto, fecha: fecha('Por defecto hoy.'), realizada: z.boolean().optional(), nota: z.string().optional() }, ESCRITURA, 'marcarReunionDaily'],
@@ -129,7 +136,8 @@ const HERRAMIENTAS = [
   // ---------------------------------------------------------- línea base
   ['ver_linea_base', 'Ver línea base', 'Versiones de la línea base (vigente y pendientes, con quién aprueba), umbral de escalamiento, últimos cambios de alcance y desfases.', { proyecto }, LECTURA, 'verLineaBase'],
   ['solicitar_linea_base', 'Congelar o cambiar línea base', 'Congela la primera línea base o solicita una nueva versión (tipo de cambio y justificación de al menos 15 caracteres). Si supera el umbral o el rol no aprueba, queda pendiente de aprobación. Confirma antes.',
-    { proyecto, tipo_cambio: z.enum(['alcance', 'tiempo', 'replanificacion']).optional().describe('No hace falta para la primera versión.'), justificacion: z.string().optional() }, ESCRITURA, 'solicitarLineaBase'],
+    { proyecto, tipo_cambio: z.enum(['alcance', 'tiempo', 'replanificacion']).optional().describe('No hace falta para la primera versión.'), justificacion: z.string().optional(),
+      vigente_desde: fecha('Solo con carga histórica: fecha desde la que rige la versión (por ejemplo, el inicio real del proyecto).') }, ESCRITURA, 'solicitarLineaBase'],
   ['decidir_linea_base', 'Aprobar o rechazar cambio de línea base', 'Aprueba, rechaza o difiere la versión pendiente de la línea base. Rechazar o diferir exige comentario. Confirma antes.',
     { proyecto, decision: z.enum(['aprobar', 'rechazar', 'diferir']), comentario: z.string().optional(), revisar_el: fecha('Solo para diferir: fecha futura para retomar.') }, ESCRITURA, 'decidirLineaBase'],
   // ---------------------------------------------------------- control
@@ -194,13 +202,15 @@ const HERRAMIENTAS = [
     { clave: z.string().min(1), valor: z.union([z.string(), z.number(), z.boolean()]) }, ESCRITURA, 'cambiarParametro'],
   ['reportar_avance', 'Reportar avance de actividad', 'Reporta el % de avance de una actividad de un proyecto tradicional. Confirma con la persona antes de reportar.',
     { proyecto, actividad: z.string().min(1).describe('Código EDT (1.2) o parte del nombre.'), avance_pct: z.number().min(0).max(100),
-      comentario: z.string().optional(), motivo: z.string().optional().describe('Motivo del desfase, si la app lo pide.') }, ESCRITURA, 'reportarAvance',
-    q => ({ proyecto: q.proyecto, actividad: q.actividad, avancePct: q.avance_pct, comentario: q.comentario, motivo: q.motivo })]
+      comentario: z.string().optional(), motivo: z.string().optional().describe('Motivo del desfase, si la app lo pide.'),
+      fecha: fecha('Fecha del avance (aaaa-mm-dd) si corresponde a otro día; no puede ser anterior al último reporte. Por defecto hoy.') }, ESCRITURA, 'reportarAvance',
+    q => ({ proyecto: q.proyecto, actividad: q.actividad, avancePct: q.avance_pct, comentario: q.comentario, motivo: q.motivo, fecha: q.fecha })]
 ];
 
 const INSTRUCCIONES = 'Conector de MyWay, el sistema de seguimiento de proyectos de la empresa (Scrum y Tradicional). ' +
   'Responde en español. Para saber cómo va un proyecto usa resumen_proyecto. Antes de registrar, mover o crear algo, muestra a la persona lo que vas a hacer y pide su confirmación. ' +
   'Si la app responde que falta el motivo del desfase, pregúntaselo a la persona usando las opciones que devuelve. ' +
+  'Para registrar un proyecto que ya estaba en ejecución, un administrador activa carga_historica y luego se cargan con "fecha" los sprints, movimientos y avances en orden cronológico; al terminar se desactiva. ' +
   'La gestión de historias y sprints (editar, aprobar, crear, generar, iniciar, cerrar, asignar) es solo para el administrador o el líder del proyecto (campo "lider" de listar_proyectos). ' +
   'ELIMINAR, QUITAR o CERRAR UN PROYECTO: siempre pregúntale primero a la persona si está segura, nombrando exactamente qué se va a eliminar, y envía confirmar: true solo después de que responda que sí. Nunca lo envíes por tu cuenta.';
 
