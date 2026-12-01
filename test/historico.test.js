@@ -1,0 +1,161 @@
+'use strict';
+/*
+ * Pruebas de la carga histórica y de las mejoras de métricas:
+ * fecha real de ejecución, inicio/cierre de sprints con fecha pasada, línea base
+ * con fecha de vigencia, fin efectivo de sprints, aceptación del PO, velocidad
+ * con agregados, sprints residuales, fases sin número duplicado, aviso de
+ * presupuesto, daily previo al registro y aviso de acuerdos.
+ */
+const fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
+const { iniciar, crearApp } = require('../server');
+
+const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'myway-hist-'));
+const ADMIN = 'admin@empresa.com', CLAVE = 'ClaveInicial#2026', DEV = 'dev@empresa.com';
+let n = 0; const ok = m => console.log('  ✓', m, ++n && '');
+const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/La_Paz' });
+const dia = (k) => { const d = new Date(hoy + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + k); return d.toISOString().substring(0, 10); };
+const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en las pruebas
+
+(async () => {
+  const correos = [];
+  const ctx = iniciar({ datos: DIR, admin: ADMIN, claveInicial: CLAVE, url: 'https://myway.test', correo: c => correos.push(c) });
+  const s = await new Promise(r => { const x = crearApp(ctx).listen(0, () => r(x)); });
+  const base = 'http://127.0.0.1:' + s.address().port;
+  let cookie = '';
+  const web = async (ruta, o = {}) => {
+    const r = await fetch(base + ruta, Object.assign({ redirect: 'manual' }, o, { headers: Object.assign({ cookie }, o.headers || {}) }));
+    (r.headers.getSetCookie() || []).forEach(c => { const v = c.split(';')[0]; if (v.startsWith('myway_s=')) cookie = v; });
+    return r;
+  };
+  const form = (ruta, d) => web(ruta, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(d).toString() });
+  const llamar = async (accion, payload) => (await web('/api', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-MyWay': '1' }, body: JSON.stringify({ accion, payload }) })).json();
+  const api = async (accion, payload) => { const r = await llamar(accion, payload); assert(r.ok, accion + ' → ' + JSON.stringify(r).substring(0, 400)); return r.data; };
+  const falla = async (accion, payload, re) => { const r = await llamar(accion, payload); assert(!r.ok && (!re || re.test(r.error)), accion + ' debía fallar → ' + JSON.stringify(r).substring(0, 400)); return r.error; };
+
+  await form('/ingresar', { email: ADMIN, clave: CLAVE });
+  await form('/cuenta', { actual: CLAVE, clave: 'NuevaClave#2026!', clave2: 'NuevaClave#2026!' });
+  await api('saveUsuario', { email: DEV, nombre: 'Dev Uno', rolGlobal: 'Usuario', activo: true });
+
+  const proyecto = async (datos) => api('saveProyecto', { proyecto: Object.assign({ responsableEmail: ADMIN, diasHabiles: TODOS, usaFeriados: false, umbralAmarillo: 0.1, umbralRojo: 0.2 }, datos) });
+  const historia = async (pid, titulo, puntos) => (await api('saveHistoria', { proyectoId: pid, titulo, puntos, criterios: 'Cumple lo pedido' })).historia;
+
+  // =========================================================== Scrum: proyecto en ejecución
+  const ini = dia(-56);
+  const pr = await proyecto({ tipo: 'SCRUM', nombre: 'Migrado Scrum', fechaInicio: ini, fechaFinPlan: dia(30), duracionSprintDias: 5 });
+  const pid = pr.id;
+  await api('saveMiembro', { proyectoId: pid, email: DEV, rolProyecto: 'Equipo', dedicacionPct: 100 });
+  const h1 = await historia(pid, 'Login', 3), h2 = await historia(pid, 'Registro', 5), h3 = await historia(pid, 'Pagos', 2);
+  const s1 = await api('crearSprint', { proyectoId: pid, fechaInicio: ini, fechaFin: dia(-45), objetivo: 'Autenticación' });
+  await api('asignarHistoriaSprint', { historiaId: h1.id, sprintId: s1.id, fechaFinPlan: dia(-50) });
+  await api('asignarHistoriaSprint', { historiaId: h2.id, sprintId: s1.id, fechaFinPlan: dia(-50) });
+
+  await falla('iniciarSprint', { id: s1.id, fecha: ini }, /carga histórica/); ok('sin carga histórica no se inicia un sprint con fecha de hace meses');
+  await falla('congelarLineaBase', { proyectoId: pid, fechaVigencia: ini }, /carga histórica/); ok('sin carga histórica la línea base no rige desde una fecha pasada');
+  assert.equal((await api('cargaHistorica', { proyectoId: pid, activa: true })).activa, true); ok('el administrador activa la carga histórica');
+
+  const lb = await api('congelarLineaBase', { proyectoId: pid, fechaVigencia: ini });
+  assert.equal(lb.version.fechaVigencia, ini); ok('línea base con fecha de vigencia en el inicio real');
+  assert(lb.advertencias.length === 1 && /cubre hasta/.test(lb.advertencias[0]), JSON.stringify(lb.advertencias)); ok('avisa que la línea base no cubre todo el proyecto');
+  const pDespues = (await api('getProyecto', { id: pid })).proyecto;
+  assert.equal(pDespues.fechaFinPlan, dia(30)); ok('la línea base Scrum no acorta el fin del proyecto');
+
+  const r1 = await api('iniciarSprint', { id: s1.id, fecha: ini });
+  assert(r1.fechaInicioReal === ini && r1.historico === true); ok('sprint iniciado con su fecha real y marcado como histórico');
+  await api('moverHistoria', { id: h1.id, a: 'En Progreso', fecha: dia(-54) });
+  await api('moverHistoria', { id: h1.id, a: 'Ejecutado', fecha: dia(-52) });
+  await falla('moverHistoria', { id: h1.id, a: 'Observado', comentario: 'falta algo', fecha: dia(-53) }, /no puede ser anterior/); ok('los movimientos deben ir en orden cronológico');
+  const conAtraso = await api('moverHistoria', { id: h2.id, a: 'Ejecutado', fecha: dia(-47) });
+  assert(conAtraso.requiereMotivo && conAtraso.diasAtraso === 3, JSON.stringify(conAtraso)); ok('el atraso se calcula con la fecha real (3 días)');
+  const tab = await api('getTablero', { proyectoId: pid });
+  const motivo = tab.motivos[0].id;
+  await api('moverHistoria', { id: h2.id, a: 'Ejecutado', fecha: dia(-47), motivoId: motivo });
+  await falla('cerrarSprint', { id: s1.id, fecha: dia(-48) }, /movimientos del/); ok('no se cierra antes del último movimiento');
+  const c1 = await api('cerrarSprint', { id: s1.id, fecha: dia(-45) });
+  assert.equal(c1.completados, 8); ok('sprint pasado cerrado con su fecha real');
+
+  // Sprint 2 cerrado antes de lo planificado
+  const s2 = await api('crearSprint', { proyectoId: pid, objetivo: 'Pagos' });
+  assert.equal(s2.fechaInicio, dia(-44)); ok('el siguiente sprint empieza después del cierre del anterior');
+  await api('asignarHistoriaSprint', { historiaId: h3.id, sprintId: s2.id });
+  await api('iniciarSprint', { id: s2.id, fecha: dia(-44) });
+  const c2 = await api('cerrarSprint', { id: s2.id, fecha: dia(-42), motivos: { [h3.id]: motivo } });
+  assert(c2.arrastradas === 1, JSON.stringify(c2));
+  const sprints = (await api('listSprints', { proyectoId: pid })).sprints;
+  const s2c = sprints.find(x => x.id === s2.id), s3 = sprints.find(x => x.numero === 3);
+  assert.equal(s2c.fechaFinReal, dia(-42)); ok('cierre anticipado guarda el fin real');
+  assert.equal(s3.fechaInicio, dia(-41)); ok('el sprint de arrastre empieza al día siguiente del cierre real');
+
+  const dash = await api('getDashboardScrum', { proyectoId: pid });
+  const punto = dash.burnup.find(x => x.fecha === dia(-52));
+  assert(punto && punto.hecho === 3, JSON.stringify(punto)); ok('el burnup muestra lo ejecutado en su fecha real');
+  assert(dash.curva.some(x => x.fecha === dia(-47) && x.real > 0)); ok('la curva S usa las fechas reales');
+  assert(dash.velocidad.length === 2 && dash.velocidad[0].completado === 8 && 'agregado' in dash.velocidad[0]); ok('velocidad con comprometido, agregado y completado');
+  assert(dash.registrosHistoricos === 5, String(dash.registrosHistoricos)); ok('se cuentan los registros cargados con fecha pasada (' + dash.registrosHistoricos + ')');
+
+  const daily = await api('getDaily', { proyectoId: pid, sprintId: s1.id });
+  const filaDev = daily.filas.find(f => f.email === DEV);
+  assert(filaDev && filaDev.celdas.every(c => c.estado === 'previo') && filaDev.cumplimiento == null); ok('los días previos al registro no cuentan para el cumplimiento del daily');
+
+  await api('iniciarSprint', { id: s3.id, fecha: dia(-41), objetivo: 'Terminar pagos' });
+  const fin = await api('cargaHistorica', { proyectoId: pid, activa: false });
+  assert(fin.fotos > 40 && fin.registros === 6, JSON.stringify(fin)); ok('al terminar la carga se recalculan las fotos diarias (' + fin.fotos + ')');
+  await falla('moverHistoria', { id: h3.id, a: 'En Progreso', fecha: dia(-30) }, /carga histórica/); ok('sin carga histórica vuelve el límite de días');
+
+  // =========================================================== Scrum: sprint adelantado, aceptación del PO, residuales
+  const pr2 = await proyecto({ tipo: 'SCRUM', nombre: 'Scrum Actual', fechaInicio: hoy, fechaFinPlan: dia(11), duracionSprintDias: 5 });
+  const gen = await api('generarSprints', { proyectoId: pr2.id });
+  assert(gen.length === 2 && gen[1].fechaFin === dia(11), JSON.stringify(gen.map(x => [x.fechaInicio, x.fechaFin]))); ok('un último sprint muy corto se suma al anterior');
+  const a1 = await historia(pr2.id, 'Reporte', 3), a2 = await historia(pr2.id, 'Filtro', 2);
+  await api('asignarHistoriaSprint', { historiaId: a1.id, sprintId: gen[1].id });
+  await api('saveSprint', { id: gen[0].id, fechaInicio: hoy, fechaFin: dia(4) });
+  await api('asignarHistoriaSprint', { historiaId: a2.id, sprintId: gen[0].id });
+  await api('iniciarSprint', { id: gen[0].id, objetivo: 'Primer incremento' });
+  await api('moverHistoria', { id: a2.id, a: 'Ejecutado' });
+  await api('saveAjustes', { valores: { 'scrum.aceptacionPO': true } });
+  await falla('cerrarSprint', { id: gen[0].id }, /Product Owner/); ok('con aceptación obligatoria, lo no aceptado exige motivo');
+  await api('aceptarHistoria', { id: a2.id });
+  const tb = await api('getTablero', { proyectoId: pr2.id });
+  assert(tb.columnas[2].historias[0].aceptada && tb.exigeAceptacion); ok('el PO acepta la historia y el tablero lo muestra');
+  await api('moverHistoria', { id: a2.id, a: 'Observado', comentario: 'Falta validar en celular' });
+  assert.equal((await api('getTablero', { proyectoId: pr2.id })).columnas[3].historias[0].aceptada, false); ok('al reabrirla se pierde la aceptación');
+  await api('saveAjustes', { valores: { 'scrum.aceptacionPO': false } });
+
+  // Sprint iniciado antes de su fecha planificada
+  const pr3 = await proyecto({ tipo: 'SCRUM', nombre: 'Scrum Adelantado', fechaInicio: hoy, fechaFinPlan: dia(40), duracionSprintDias: 5 });
+  const b1 = await historia(pr3.id, 'Tablero', 3), b2 = await historia(pr3.id, 'Alertas', 2);
+  const futuro = await api('crearSprint', { proyectoId: pr3.id, fechaInicio: dia(10), fechaFin: dia(14), objetivo: 'Adelantado' });
+  await api('asignarHistoriaSprint', { historiaId: b1.id, sprintId: futuro.id });
+  await api('iniciarSprint', { id: futuro.id });
+  const asig = await api('asignarHistoriaSprint', { historiaId: b2.id, sprintId: futuro.id, fechaFinPlan: dia(2), justificacion: 'Entra por pedido de gerencia' });
+  assert.equal((asig.historia || asig).fechaFinPlan, dia(2)); ok('un sprint iniciado antes acepta fechas comprometidas desde su inicio real');
+
+  // =========================================================== Tradicional
+  const pt = await proyecto({ tipo: 'TRADICIONAL', nombre: 'Migrado Tradicional', fechaInicio: dia(-30), fechaFinPlan: dia(30), modCostos: true, presupuestoTotal: 1000 });
+  await api('importarActividades', { proyectoId: pt.id, filas: [
+    { fase: '1. Diseño', nombre: 'Arquitectura', inicio: dia(-30), fin: dia(-10), presupuesto: 300 },
+    { fase: '2) Construcción', nombre: 'Desarrollo', inicio: dia(-9), fin: dia(30), presupuesto: 500 }
+  ] });
+  const cron = await api('getCronograma', { proyectoId: pt.id });
+  const fases = (cron.fases || []).map(f => f.nombre);
+  assert.deepEqual(fases, ['Diseño', 'Construcción'], JSON.stringify(fases)); ok('las fases importadas no repiten su número');
+  await api('congelarLineaBase', { proyectoId: pt.id });
+  const costos = await api('getCostos', { proyectoId: pt.id });
+  assert(/no coincide/.test(costos.evm.aviso), costos.evm.aviso); ok('avisa que el presupuesto no cuadra con las actividades');
+  const act = (cron.actividades || cron.filas || []).find(a => a.nombre === 'Arquitectura');
+  const rep = await api('reportarAvance', { actividadId: act.id, avancePct: 100, fecha: dia(-12) });
+  assert(rep.ok, JSON.stringify(rep));
+  const hist = await api('historialAvance', { proyectoId: pt.id });
+  assert(hist[0].historico === true); ok('el avance con fecha pasada queda marcado como histórico');
+
+  // =========================================================== Aviso de acuerdos
+  await api('saveEvento', { proyectoId: pr2.id, tipo: 'PLANNING', fecha: hoy, sprintIds: gen[0].id, asistentes: ADMIN,
+    acuerdos: [{ descripcion: 'Pedir accesos al banco', responsableEmail: ADMIN, fechaLimite: hoy }] });
+  const avisados = ctx.entorno.ejecutar('', a => a.avisoAcuerdos());
+  assert.equal(avisados, 1);
+  assert(correos.some(c => /Acuerdos por cumplir/.test(c.subject || c.asunto || JSON.stringify(c)))); ok('el aviso de acuerdos sale (por correo si no hay chat)');
+  assert.equal(ctx.entorno.ejecutar('', a => a.avisoAcuerdos()), 0); ok('cada acuerdo se avisa una vez por día');
+
+  console.log('\nHistórico: ' + n + ' pruebas OK');
+  s.close(); ctx.almacen.cerrar();
+  process.exit(0);
+})().catch(e => { console.error('FALLÓ:', e); process.exit(1); });

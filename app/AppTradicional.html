@@ -74,7 +74,7 @@
         '</div>';
 
       const on = function (id, fn) { const b = document.getElementById(id); if (b) b.onclick = fn; };
-      on('btnLB', function () { modalLineaBase(pid, !!lb); });
+      on('btnLB', function () { modalLineaBase(pid, !!lb, false, !!det.proyecto.cargaHistorica); });
       on('btnVerLB', function () { recargar(pid, 'lineaBase'); });
       on('btnMas', function () { A.go('proyecto', { id: pid, tab: 'cronograma', masColumnas: !mas }); });
       if (!g) return;
@@ -178,17 +178,20 @@
   }
 
   // -------- Línea base
-  function modalLineaBase(pid, existe, scrum) {
+  function modalLineaBase(pid, existe, scrum, historica) {
+    const vigencia = historica ? '<div style="margin-top:10px"><label>Vigente desde (carga histórica)' + U.ayuda('Para un proyecto que ya estaba en ejecución: la fecha desde la que rige este plan, por ejemplo el inicio real del proyecto.') + '</label>' +
+      '<input type="date" name="fechaVigencia" value="' + esc(A.S.boot.app.hoy) + '" max="' + esc(A.S.boot.app.hoy) + '" style="width:auto"></div>' : '';
     U.modal(existe ? 'Nueva versión de línea base' : 'Congelar línea base',
       existe
         ? '<p class="small muted">Si mueve la fecha fin más del límite, la aprobará el responsable del área.</p>' +
           '<div class="form"><div><label>Tipo de cambio *</label><select name="tipoCambio" required>' +
           U.opciones([{ v: 'ALCANCE', t: 'Cambio de alcance' }, { v: 'TIEMPO', t: 'Cambio de tiempo (fechas)' }, { v: 'REPLANIFICACION', t: 'Replanificación general' }], '', true) + '</select></div>' +
-          '<div class="full"><label>Justificación *</label><textarea name="justificacion" required minlength="15" placeholder="Qué cambió, por qué y quién lo solicitó"></textarea></div></div>'
-        : '<p>' + (scrum ? 'Las historias asignadas a los sprints, con sus puntos y fechas comprometidas, quedan' : 'El cronograma actual queda') + ' como <b>plan oficial (v1)</b>. Desde ahora el avance real se compara contra él.</p>',
+          '<div class="full"><label>Justificación *</label><textarea name="justificacion" required minlength="15" placeholder="Qué cambió, por qué y quién lo solicitó"></textarea></div></div>' + vigencia
+        : '<p>' + (scrum ? 'Las historias asignadas a los sprints, con sus puntos y fechas comprometidas, quedan' : 'El cronograma actual queda') + ' como <b>plan oficial (v1)</b>. Desde ahora el avance real se compara contra él.</p>' + vigencia,
       { okText: existe ? 'Enviar' : 'Congelar', onOk: function (root) {
           const d = U.leerForm(root); d.proyectoId = pid;
           return A.api('congelarLineaBase', d).then(function (r) {
+            if (r.advertencias && r.advertencias.length) U.modal('Revisa la cobertura de la línea base', '<ul>' + r.advertencias.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') + '</ul>', {});
             if (r.pendiente) {
               U.toast('Solicitud enviada: la v' + r.version.version + ' queda pendiente de aprobación de ' + r.aprobadores.join(' o '), 'ok');
               recargar(pid, 'lineaBase'); return;
@@ -246,7 +249,7 @@
         '<details class="seccion"><summary>Historial de reportes<span class="muted">' + hist.length + ' registro(s)</span></summary><div class="cuerpo">' +
           (hist.length ? '<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Actividad</th><th>Avance</th><th>Comentario</th><th>Reportó</th></tr></thead><tbody>' +
             hist.slice(0, 60).map(function (h) {
-              return '<tr><td>' + f(h.fecha) + '</td><td>' + esc(h.codigoEdt) + ' ' + esc(h.actividad) + '</td><td><b>' + h.avancePct + '%</b></td>' +
+              return '<tr><td>' + f(h.fecha) + (h.historico ? ' <span class="tag" style="background:#ffedd5;color:#9a3412" title="Registrado el ' + esc(f(String(h.creado).substring(0, 10))) + ' con fecha pasada">🕘</span>' : '') + '</td><td>' + esc(h.codigoEdt) + ' ' + esc(h.actividad) + '</td><td><b>' + h.avancePct + '%</b></td>' +
                 '<td class="small">' + esc(h.comentario) + '</td><td class="small">' + esc(h.usuario) + '</td></tr>';
             }).join('') + '</tbody></table></div>' : '<p class="muted">Aún no hay reportes.</p>') +
         '</div></details>';
@@ -339,7 +342,8 @@
             v.estado === 'RECHAZADA' ? '<span class="tag" style="background:#fee2e2;color:#991b1b">Rechazada</span>' : '<span class="tag gris">Anterior</span>';
           return '<div class="card" style="margin-bottom:10px' + (v.estado === 'PROPUESTA' ? ';background:#fffbeb;border-color:#fde68a' : '') + '">' +
             '<div class="page-head" style="margin-bottom:4px"><div><b>v' + v.version + '</b> ' + estado +
-              ' <span class="muted small">· ' + esc(TIPO_CAMBIO[v.tipoCambio] || v.tipoCambio) + ' · ' + f(v.fecha) + '</span></div>' +
+              ' <span class="muted small">· ' + esc(TIPO_CAMBIO[v.tipoCambio] || v.tipoCambio) + ' · ' + f(v.fecha) +
+              (v.fechaVigencia && v.fechaVigencia !== String(v.fecha).substring(0, 10) ? ' · <span title="Registrada con carga histórica">🕘 vigente desde ' + f(v.fechaVigencia) + '</span>' : '') + '</span></div>' +
               '<div style="text-align:right"><b>Fin ' + f(v.fechaFinPlan) + '</b>' + (v.version > 1 ? '<div class="small ' + (v.diasImpacto > 0 ? '' : 'muted') + '" style="' + (v.diasImpacto > 0 ? 'color:var(--rojo)' : '') + '">' +
                 (v.diasImpacto > 0 ? '+' : '') + (v.diasImpacto || 0) + ' días hábiles</div>' : '') + '</div></div>' +
             (v.version > 1 || v.justificacion !== 'Línea base inicial' ? '<div>' + esc(v.justificacion) + '</div>' : '') +
@@ -363,7 +367,7 @@
             }).join('') + '</tbody></table></div>' : '<p class="muted">Sin desfases registrados.</p>') +
         '</div></details>';
       const b = document.getElementById('btnLB2');
-      if (b) b.onclick = function () { modalLineaBase(pid, lb.versiones.length > 0, scrum); };
+      if (b) b.onclick = function () { modalLineaBase(pid, lb.versiones.length > 0, scrum, !!det.proyecto.cargaHistorica); };
       body.querySelectorAll('[data-diferir]').forEach(function (btn) {
         btn.onclick = function () {
           U.modal('Diferir la decisión', '<div class="form"><div><label>Retomar el *</label><input type="date" name="diferidaHasta" required min="' + esc(A.S.boot.app.hoy) + '"></div>' +
@@ -403,7 +407,7 @@
       const i = d.indicadores, dg = d.diagnostico;
       const atraso = d.diasAtrasoProyectado;
       const verOriginal = d.lineaBase && d.lineaBase.versiones > 1;
-      body.innerHTML =
+      body.innerHTML = A.avisoHistorico(d) + (d.costos && d.costos.aviso ? '<div class="card" style="margin-bottom:12px;padding:10px 16px;background:#fff7ed">⚠ ' + esc(d.costos.aviso) + '</div>' : '') +
         // Nivel 1: la respuesta
         '<div class="diag ' + dg.nivel + '"><div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><h2>' + esc(dg.titulo) + '</h2>' +
           '<button class="link small" id="btnClaudeT" style="white-space:nowrap" title="Pide a tu Claude un análisis para gerencia">✦ Analizar con Claude</button></div>' + (dg.detalle ? '<div>' + esc(dg.detalle) + '</div>' : '') +

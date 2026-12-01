@@ -11,7 +11,7 @@
 
 const APP = {
   NOMBRE: 'MyWay',
-  VERSION: '3.1.0',
+  VERSION: '3.4.0',
   TZ: 'America/La_Paz',
   PROP_SPREADSHEET_ID: 'SPREADSHEET_ID',
   CACHE_SEG: 300, // 5 min para catálogos
@@ -82,6 +82,10 @@ const AJUSTES_DEF = [
   { clave: 'daily.diasTardio', grupo: 'Daily', tipo: 'number', defecto: 1, nombre: 'Días hábiles permitidos para registro tardío', min: 0 },
   { clave: 'daily.diasNoHabiles', grupo: 'Daily', tipo: 'bool', defecto: false, nombre: 'Permitir registrar el daily en fines de semana y feriados (opcional: no cuenta para el cumplimiento)' },
   { clave: 'historia.puntosMax', grupo: 'Historias de usuario', tipo: 'number', defecto: 13, nombre: 'Sugerir dividir historias mayores a (puntos)', min: 1 },
+  { clave: 'historia.diasRetroactivos', grupo: 'Historias de usuario', tipo: 'number', defecto: 2, nombre: 'Días hábiles hacia atrás para registrar la fecha real en que se ejecutó una historia (fuera de la carga histórica)', min: 0 },
+  { clave: 'scrum.aceptacionPO', grupo: 'Historias de usuario', tipo: 'bool', defecto: false, nombre: 'La velocidad solo cuenta las historias ejecutadas que el Product Owner aceptó (las no aceptadas pasan al siguiente sprint)' },
+  { clave: 'acuerdos.recordatorio', grupo: 'Acuerdos', tipo: 'bool', defecto: true, nombre: 'Avisar por el chat del proyecto (Telegram) los acuerdos que vencen hoy o mañana y los vencidos' },
+  { clave: 'acuerdos.horaAviso', grupo: 'Acuerdos', tipo: 'hora', defecto: 9, nombre: 'Hora del aviso de acuerdos' },
   { clave: 'seguridad.dominios', grupo: 'Seguridad', tipo: 'texto', defecto: '', nombre: 'Dominios de correo permitidos para usuarios (separados por coma; vacío = cualquiera)' },
   { clave: 'notif.resumenDiario', grupo: 'Notificaciones', tipo: 'bool', defecto: true, nombre: 'Enviar un solo correo resumen diario (en vez de avisos sueltos)' },
   { clave: 'conector.activo', grupo: 'Conector de Claude', tipo: 'bool', defecto: false, nombre: 'Permitir que cada usuario conecte su Claude a sus proyectos' },
@@ -138,7 +142,8 @@ const SCHEMA = {
       ['actualizado', 'datetime'], ['areaId', 'string'],
       ['escalamientoDias', 'number'], ['escalamientoPct', 'number'],
       ['modRiesgos', 'bool'], ['modCostos', 'bool'], ['moneda', 'string'], ['presupuestoTotal', 'number'],
-      ['rolesUsuario', 'string'], ['chatWebhook', 'string'], ['telegramChatId', 'string']
+      ['rolesUsuario', 'string'], ['chatWebhook', 'string'], ['telegramChatId', 'string'],
+      ['cargaHistorica', 'bool']
     ]
   },
   Areas: {
@@ -211,7 +216,8 @@ const SCHEMA = {
       ['fechaEjecutado', 'date'], ['origen', 'string'], ['vecesArrastrada', 'number'],
       ['trelloId', 'string'], ['creadoPor', 'string'], ['creado', 'datetime'],
       ['actualizado', 'datetime'], ['aprobada', 'bool'], ['aprobadaPor', 'string'], ['codigo', 'string'],
-      ['observacion', 'string'], ['fechaEstado', 'datetime']
+      ['observacion', 'string'], ['fechaEstado', 'datetime'],
+      ['aceptada', 'bool'], ['aceptadaPor', 'string'], ['fechaAceptada', 'date']
     ]
   },
   Tareas: {
@@ -230,7 +236,8 @@ const SCHEMA = {
       ['objetivo', 'string'], ['fechaInicio', 'date'], ['fechaFin', 'date'],
       ['estado', 'string'], ['puntosComprometidos', 'number'], ['puntosCompletados', 'number'],
       ['retrospectiva', 'string'], ['cerradoPor', 'string'], ['fechaCierre', 'datetime'],
-      ['creado', 'datetime'], ['actualizado', 'datetime'], ['fechaInicioReal', 'date']
+      ['creado', 'datetime'], ['actualizado', 'datetime'], ['fechaInicioReal', 'date'],
+      ['fechaFinReal', 'date'], ['historico', 'bool']
     ]
   },
   SprintHistorias: {
@@ -263,7 +270,8 @@ const SCHEMA = {
     cols: [
       ['id', 'string'], ['historiaId', 'string'], ['proyectoId', 'string'], ['sprintId', 'string'],
       ['fecha', 'date'], ['de', 'string'], ['a', 'string'], ['puntos', 'number'], ['motivoId', 'string'],
-      ['comentario', 'string'], ['email', 'string'], ['creado', 'datetime']
+      ['comentario', 'string'], ['email', 'string'], ['creado', 'datetime'],
+      ['historico', 'bool']
     ]
   },
   EventosScrum: {
@@ -279,7 +287,7 @@ const SCHEMA = {
     cols: [
       ['id', 'string'], ['proyectoId', 'string'], ['eventoId', 'string'], ['descripcion', 'string'],
       ['responsableEmail', 'string'], ['fechaLimite', 'date'], ['estado', 'string'], ['fechaCumplido', 'date'],
-      ['creado', 'datetime'], ['actualizado', 'datetime']
+      ['creado', 'datetime'], ['actualizado', 'datetime'], ['avisado', 'date']
     ]
   },
 
@@ -308,7 +316,7 @@ const SCHEMA = {
     cols: [
       ['id', 'string'], ['actividadId', 'string'], ['proyectoId', 'string'], ['fecha', 'date'],
       ['avancePct', 'number'], ['comentario', 'string'], ['email', 'string'],
-      ['creado', 'datetime']
+      ['creado', 'datetime'], ['historico', 'bool']
     ]
   },
 
@@ -320,7 +328,8 @@ const SCHEMA = {
       ['tipoCambio', 'string'], ['justificacion', 'string'], ['solicitadoPor', 'string'],
       ['aprobadoPor', 'string'], ['estado', 'string'], ['fechaFinPlan', 'date'],
       ['totalUnidades', 'number'], ['diasImpacto', 'number'], ['escalado', 'bool'],
-      ['fechaDecision', 'datetime'], ['comentarioDecision', 'string'], ['diferidaHasta', 'date']
+      ['fechaDecision', 'datetime'], ['comentarioDecision', 'string'], ['diferidaHasta', 'date'],
+      ['fechaVigencia', 'date']
     ]
   },
   LineaBaseDetalle: {

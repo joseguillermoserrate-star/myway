@@ -377,11 +377,12 @@ function horaLocal(tz, d) {
 function tareasPendientes(ctx, ahora) {
   const { almacen, entorno, op } = ctx;
   const t = horaLocal(op.tz, ahora);
-  const horas = entorno.ejecutar('', a => { a.Db._reset(); return { rec: Number(a.ajuste_('daily.horaRecordatorio')) || 11, sm: Number(a.ajuste_('daily.horaAvisoSM')) || 15 }; });
+  const horas = entorno.ejecutar('', a => { a.Db._reset(); return { rec: Number(a.ajuste_('daily.horaRecordatorio')) || 11, sm: Number(a.ajuste_('daily.horaAvisoSM')) || 15, acu: Number(a.ajuste_('acuerdos.horaAviso')) || 9 }; });
   const tareas = [
     ['snapshot', 6, () => entorno.ejecutar('', a => a.snapshotDiario())],
     ['recordatorio', horas.rec, () => entorno.ejecutar('', a => a.recordatorioDaily())],
     ['avisoSM', horas.sm, () => entorno.ejecutar('', a => a.avisoDailySM())],
+    ['acuerdos', horas.acu, () => entorno.ejecutar('', a => a.avisoAcuerdos())],
     ['respaldo', 2, () => respaldar(ctx, t.fecha)]
   ];
   const hechas = [];

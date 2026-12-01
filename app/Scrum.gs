@@ -42,6 +42,7 @@ const ACCIONES_SCRUM = {
   cerrarSprint: apiCerrarSprint_,
   getTablero: apiGetTablero_,
   moverHistoria: apiMoverHistoria_,
+  aceptarHistoria: apiAceptarHistoria_,
   getDaily: apiGetDaily_,
   registrarDaily: apiRegistrarDaily_,
   marcarReunionDaily: apiMarcarReunionDaily_,
@@ -126,6 +127,51 @@ function registrarMovimiento_(tx, h, de, a, extra) {
 }
 
 function nombreSprint_(s) { return s ? (s.nombre || 'Sprint ' + s.numero) : ''; }
+
+/** Fin efectivo del sprint: el real si se cerró antes de lo planificado; si no, el planificado. */
+function finSprint_(s) {
+  return s && s.fechaFinReal && s.fechaFinReal < s.fechaFin ? s.fechaFinReal : (s ? s.fechaFin : '');
+}
+
+/** Sprint que se cruza con el rango [ini, fin] (usa las fechas efectivas de cada sprint). */
+function sprintQueSeCruza_(pid, ini, fin, excluirId) {
+  return sprintsProyecto_(pid).filter(function (x) {
+    return x.id !== excluirId && !(fin < inicioSprint_(x) || ini > finSprint_(x));
+  })[0] || null;
+}
+
+/**
+ * Fecha real (efectiva) de un registro: hoy si no se indica. Fuera de la carga
+ * histórica solo se acepta hasta "historia.diasRetroactivos" días hábiles atrás.
+ */
+function fechaEfectiva_(p, valor, minimo, etiqueta) {
+  const hoy = hoy_();
+  if (!valor || valor === hoy) return hoy;
+  const f = Validar.fecha(valor, etiqueta || 'Fecha', true);
+  if (f > hoy) throw new Error((etiqueta || 'La fecha') + ' no puede ser futura.');
+  if (f < p.fechaInicio) throw new Error((etiqueta || 'La fecha') + ' es anterior al inicio del proyecto (' + fechaTxt_(p.fechaInicio) + ').');
+  if (minimo && f < minimo) throw new Error((etiqueta || 'La fecha') + ' no puede ser anterior al ' + fechaTxt_(minimo) + '.');
+  if (!p.cargaHistorica) {
+    const lim = Number(ajuste_('historia.diasRetroactivos')) || 0;
+    if (diasEntre_(f, hoy, calendarioProyecto_(p)) > lim) {
+      throw new Error('Solo se registran fechas de hasta ' + lim + ' día(s) hábil(es) atrás. Para cargar la ejecución de meses anteriores, un administrador debe activar la carga histórica del proyecto.');
+    }
+  }
+  return f;
+}
+
+/** Deja constancia en la auditoría de un registro cargado con fecha pasada. */
+function auditarHistorico_(tx, tabla, id, fecha) {
+  if (!fecha || fecha >= hoy_()) return;
+  tx.append('Auditoria', { fecha: new Date(), email: Auth.email() || '(sistema)', tabla: tabla, registroId: String(id || ''), accion: 'CARGA_HISTORICA',
+    campo: 'fecha', antes: 'registrado el ' + hoy_(), despues: 'con fecha ' + fecha });
+}
+
+/** ¿La velocidad exige que el Product Owner acepte la historia? */
+function exigeAceptacion_() { return !!ajuste_('scrum.aceptacionPO'); }
+
+/** Historia terminada para el cierre del sprint (ejecutada y, si se exige, aceptada por el PO). */
+function terminada_(h) { return h.estado === ESTADO_HECHO && (!exigeAceptacion_() || !!h.aceptada); }
 
 // ============================================================ BACKLOG
 function apiGetBacklog_(q) {
@@ -364,7 +410,7 @@ function apiGenerarSprints_(q) {
   const dur = Number(p.duracionSprintDias) || ajuste_('scrum.duracionSprint');
   const existentes = sprintsProyecto_(p.id);
   let numero = existentes.length ? existentes[existentes.length - 1].numero : 0;
-  let inicio = existentes.length ? Calc.sumarHabiles(Calc.addDays(existentes[existentes.length - 1].fechaFin, 1), 0, cal) : Calc.sumarHabiles(p.fechaInicio, 0, cal);
+  let inicio = existentes.length ? Calc.sumarHabiles(Calc.addDays(finSprint_(existentes[existentes.length - 1]), 1), 0, cal) : Calc.sumarHabiles(p.fechaInicio, 0, cal);
   const hasta = q.hasta ? Validar.fecha(q.hasta, 'Hasta', true) : p.fechaFinPlan;
   const nuevos = [];
   while (inicio <= hasta && nuevos.length < 60) {
@@ -376,7 +422,19 @@ function apiGenerarSprints_(q) {
     inicio = Calc.sumarHabiles(Calc.addDays(fin, 1), 0, cal);
   }
   if (!nuevos.length) throw new Error('Ya hay sprints planificados hasta la fecha fin del proyecto.');
-  return Db.tx(function (tx) { return nuevos.map(function (n) { return tx.insert('Sprints', n); }); });
+  // Un último sprint muy corto (menos de la mitad de la duración) se suma al anterior
+  const ultimoNuevo = nuevos[nuevos.length - 1];
+  let extender = null;
+  if (Calc.contarHabiles(ultimoNuevo.fechaInicio, ultimoNuevo.fechaFin, cal) < Math.ceil(dur / 2)) {
+    if (nuevos.length > 1) { nuevos[nuevos.length - 2].fechaFin = ultimoNuevo.fechaFin; nuevos.pop(); }
+    else if (existentes.length && existentes[existentes.length - 1].estado === 'Planificado') { extender = existentes[existentes.length - 1]; nuevos.pop(); }
+  }
+  if (!nuevos.length && !extender) throw new Error('Ya hay sprints planificados hasta la fecha fin del proyecto.');
+  return Db.tx(function (tx) {
+    if (extender) tx.update('Sprints', extender.id, { fechaFin: ultimoNuevo.fechaFin });
+    const creados = nuevos.map(function (n) { return tx.insert('Sprints', n); });
+    return extender && !creados.length ? [Db.get('Sprints', extender.id)] : creados;
+  });
 }
 
 /**
@@ -391,13 +449,13 @@ function apiCrearSprint_(q) {
   const existentes = sprintsProyecto_(p.id);
   const ultimo = existentes[existentes.length - 1];
   const ini = q.fechaInicio ? Validar.fecha(q.fechaInicio, 'Inicio del sprint', true)
-    : Calc.sumarHabiles(ultimo ? Calc.addDays(ultimo.fechaFin, 1) : p.fechaInicio, 0, cal);
+    : Calc.sumarHabiles(ultimo ? Calc.addDays(finSprint_(ultimo), 1) : p.fechaInicio, 0, cal);
   const fin = q.fechaFin ? Validar.fecha(q.fechaFin, 'Fin del sprint', true) : Calc.sumarHabiles(ini, dur - 1, cal);
   if (fin < ini) throw new Error('El fin del sprint no puede ser anterior a su inicio.');
   if (!Calc.contarHabiles(ini, fin, cal)) throw new Error('El sprint no tiene días hábiles.');
-  const cruce = existentes.filter(function (x) { return !(fin < x.fechaInicio || ini > x.fechaFin); })[0];
-  if (cruce) throw new Error('Las fechas se cruzan con ' + nombreSprint_(cruce) + ' (' + cruce.fechaInicio + ' a ' + cruce.fechaFin + ').');
-  if (ultimo && ini < ultimo.fechaInicio) throw new Error('El nuevo sprint debe ir después de ' + nombreSprint_(ultimo) + ' (termina el ' + ultimo.fechaFin + ').');
+  const cruce = sprintQueSeCruza_(p.id, ini, fin);
+  if (cruce) throw new Error('Las fechas se cruzan con ' + nombreSprint_(cruce) + ' (' + inicioSprint_(cruce) + ' a ' + finSprint_(cruce) + ').');
+  if (ultimo && ini < inicioSprint_(ultimo)) throw new Error('El nuevo sprint debe ir después de ' + nombreSprint_(ultimo) + ' (termina el ' + finSprint_(ultimo) + ').');
   const numero = ultimo ? Number(ultimo.numero) + 1 : 1;
   return Db.tx(function (tx) {
     return tx.insert('Sprints', { proyectoId: p.id, numero: numero, nombre: txt_(q.nombre, 80) || 'Sprint ' + numero, objetivo: txt_(q.objetivo, 500),
@@ -405,10 +463,10 @@ function apiCrearSprint_(q) {
   });
 }
 
-function crearSprintSiguiente_(tx, p, previo) {
+function crearSprintSiguiente_(tx, p, previo, finPrevio) {
   const cal = calendarioProyecto_(p);
   const dur = Number(p.duracionSprintDias) || 5;
-  const inicio = Calc.sumarHabiles(Calc.addDays(previo.fechaFin, 1), 0, cal);
+  const inicio = Calc.sumarHabiles(Calc.addDays(finPrevio || finSprint_(previo), 1), 0, cal);
   return tx.insert('Sprints', { proyectoId: p.id, numero: previo.numero + 1, nombre: 'Sprint ' + (previo.numero + 1), objetivo: '',
     fechaInicio: inicio, fechaFin: Calc.sumarHabiles(inicio, dur - 1, cal), estado: 'Planificado' });
 }
@@ -424,8 +482,8 @@ function apiSaveSprint_(q) {
     const ini = Validar.fecha(q.fechaInicio || s.fechaInicio, 'Inicio del sprint', true);
     const fin = Validar.fecha(q.fechaFin || s.fechaFin, 'Fin del sprint', true);
     if (fin < ini) throw new Error('El fin del sprint no puede ser anterior a su inicio.');
-    const cruce = sprintsProyecto_(p.id).filter(function (x) { return x.id !== s.id && !(fin < x.fechaInicio || ini > x.fechaFin); })[0];
-    if (cruce) throw new Error('Las fechas se cruzan con ' + nombreSprint_(cruce) + ' (' + cruce.fechaInicio + ' a ' + cruce.fechaFin + ').');
+    const cruce = sprintQueSeCruza_(p.id, ini, fin, s.id);
+    if (cruce) throw new Error('Las fechas se cruzan con ' + nombreSprint_(cruce) + ' (' + inicioSprint_(cruce) + ' a ' + finSprint_(cruce) + ').');
     if (!Calc.contarHabiles(ini, fin, calendarioProyecto_(p))) throw new Error('El sprint no tiene días hábiles.');
     datos.fechaInicio = ini; datos.fechaFin = fin;
   } else if ((q.fechaInicio && q.fechaInicio !== s.fechaInicio) || (q.fechaFin && q.fechaFin !== s.fechaFin)) {
@@ -498,7 +556,8 @@ function apiGetSprint_(q) {
     eventos: Db.where('EventosScrum', { proyectoId: p.id }).filter(function (e) { return String(e.sprintIds).split(',').indexOf(s.id) >= 0 && e.tipo !== 'DAILY'; }),
     hayActivo: !!sprintActivo_(p.id),
     motivos: Db.all('Motivos').filter(function (m) { return m.activo; }).map(function (m) { return { id: m.id, motivo: m.motivo }; }),
-    permisos: { gestionar: Auth.can(p.id, 'SPRINT_GESTIONAR'), editarPlan: Auth.can(p.id, 'PLAN_EDITAR') }
+    permisos: { gestionar: Auth.can(p.id, 'SPRINT_GESTIONAR'), editarPlan: Auth.can(p.id, 'PLAN_EDITAR') },
+    exigeAceptacion: exigeAceptacion_(), cargaHistorica: !!p.cargaHistorica
   };
 }
 
@@ -513,7 +572,7 @@ function apiAsignarHistoriaSprint_(q) {
   if (s.estado === 'Cerrado') throw new Error('El sprint ya está cerrado.');
   if (estadoDoR_(h) !== 'Lista') throw new Error('La historia no está lista para un sprint (' + estadoDoR_(h).toLowerCase() + ').');
   const fin = q.fechaFinPlan ? Validar.fecha(q.fechaFinPlan, 'Fecha comprometida', true) : s.fechaFin;
-  if (fin < s.fechaInicio || fin > s.fechaFin) throw new Error('La fecha comprometida debe estar dentro del sprint (' + s.fechaInicio + ' a ' + s.fechaFin + ').');
+  if (fin < inicioSprint_(s) || fin > s.fechaFin) throw new Error('La fecha comprometida debe estar dentro del sprint (' + inicioSprint_(s) + ' a ' + s.fechaFin + ').');
   if (h.sprintId === s.id) {
     return Db.tx(function (tx) { return tx.update('Historias', h.id, { fechaFinPlan: fin }); });
   }
@@ -524,8 +583,9 @@ function apiAsignarHistoriaSprint_(q) {
   if (activo && justif.length < 10) throw new Error('El sprint ya empezó: agregar una historia es un cambio de alcance. Escribe la justificación (al menos 10 caracteres).');
   const res = Db.tx(function (tx) {
     if (anterior) Db.where('SprintHistorias', { sprintId: anterior.id, historiaId: h.id }).forEach(function (sh) { tx.remove('SprintHistorias', sh.id); });
-    const inicio = activo ? hoy_() : s.fechaInicio;
-    const r = tx.update('Historias', h.id, { sprintId: s.id, fechaInicioPlan: inicio < s.fechaInicio ? s.fechaInicio : inicio, fechaFinPlan: fin < inicio ? s.fechaFin : fin });
+    const iniS = inicioSprint_(s);
+    const inicio = activo ? hoy_() : iniS;
+    const r = tx.update('Historias', h.id, { sprintId: s.id, fechaInicioPlan: inicio < iniS ? iniS : inicio, fechaFinPlan: fin < inicio ? s.fechaFin : fin });
     tx.insert('SprintHistorias', { sprintId: s.id, historiaId: h.id, proyectoId: p.id, puntos: puntosDe_(h), tipo: activo ? 'AGREGADA' : 'PLANIFICADA', resultado: '', fecha: hoy_() });
     let dias = 0;
     if (activo) {
@@ -600,13 +660,18 @@ function apiIniciarSprint_(q) {
   if (sinEstimar.length) throw new Error('Hay ' + sinEstimar.length + ' historia(s) sin estimar en el sprint.');
   const objetivo = txt_(q.objetivo || s.objetivo, 500);
   if (objetivo.length < 5) throw new Error('Escribe el objetivo del sprint (Sprint Goal).');
-  const hoy = hoy_();
+  const previo = sprintsProyecto_(p.id).filter(function (x) { return x.numero < s.numero && x.estado === 'Cerrado'; }).pop();
+  const hoy = fechaEfectiva_(p, q.fecha, previo ? finSprint_(previo) : '', 'La fecha de inicio');
+  if (hoy > s.fechaFin) throw new Error('La fecha de inicio es posterior al fin del sprint (' + fechaTxt_(s.fechaFin) + ').');
   const r = Db.tx(function (tx) {
     const puntos = hs.reduce(function (a, h) { return a + puntosDe_(h); }, 0);
     Db.where('SprintHistorias', { sprintId: s.id }).forEach(function (sh) {
       if (sh.tipo === 'PLANIFICADA') tx.update('SprintHistorias', sh.id, { tipo: 'COMPROMETIDA', fecha: s.fechaInicio < hoy ? s.fechaInicio : hoy, puntos: puntosDe_(hs.filter(function (h) { return h.id === sh.historiaId; })[0] || {}) });
     });
-    return tx.update('Sprints', s.id, { estado: 'Activo', objetivo: objetivo, puntosComprometidos: puntos, fechaInicioReal: hoy });
+    // Si arranca antes de lo planificado, las historias se comprometen desde el inicio real
+    if (hoy < s.fechaInicio) hs.forEach(function (h) { if (!h.fechaInicioPlan || h.fechaInicioPlan > hoy) tx.update('Historias', h.id, { fechaInicioPlan: hoy }); });
+    auditarHistorico_(tx, 'Sprints', s.id, hoy);
+    return tx.update('Sprints', s.id, { estado: 'Activo', objetivo: objetivo, puntosComprometidos: puntos, fechaInicioReal: hoy, historico: hoy < hoy_() });
   });
   avisarChat_(p, '🚀 *' + p.nombre + '*: inició ' + nombreSprint_(s) + ' (' + Calc.round(r.puntosComprometidos, 1) + ' puntos, hasta el ' + fechaTxt_(s.fechaFin) + ').\n🎯 ' + objetivo);
   return r;
@@ -624,19 +689,23 @@ function apiCerrarSprint_(q) {
   if (s.estado !== 'Activo') throw new Error('Solo se cierra un sprint en curso.');
   const cal = calendarioProyecto_(p);
   const hs = historiasProyecto_(p.id).filter(function (h) { return h.sprintId === s.id; });
-  const pendientes = hs.filter(function (h) { return h.estado !== ESTADO_HECHO; });
+  const pendientes = hs.filter(function (h) { return !terminada_(h); });
   const motivos = q.motivos || {};
   const faltan = pendientes.filter(function (h) { return !motivos[h.id] || !Db.get('Motivos', motivos[h.id]); });
-  if (faltan.length) throw new Error('Indica el motivo por el que no se terminó: ' + faltan.map(function (h) { return '"' + h.titulo + '"'; }).join(', ') + '.');
-  const hechos = hs.filter(function (h) { return h.estado === ESTADO_HECHO; }).reduce(function (a, h) { return a + puntosDe_(h); }, 0);
-  const hoy = hoy_();
+  if (faltan.length) throw new Error('Indica el motivo por el que no se terminó' + (exigeAceptacion_() ? ' (o no la aceptó el Product Owner)' : '') + ': ' + faltan.map(function (h) { return '"' + h.titulo + '"'; }).join(', ') + '.');
+  const hechos = hs.filter(terminada_).reduce(function (a, h) { return a + puntosDe_(h); }, 0);
+  const hoy = fechaEfectiva_(p, q.fecha, inicioSprint_(s), 'La fecha de cierre');
+  const ultimoMov = Db.where('MovimientosHistoria', { proyectoId: p.id }).filter(function (m) { return m.sprintId === s.id; })
+    .reduce(function (m, x) { return x.fecha > m ? x.fecha : m; }, '');
+  if (ultimoMov && hoy < ultimoMov) throw new Error('El sprint tiene movimientos del ' + fechaTxt_(ultimoMov) + ': no se puede cerrar con una fecha anterior.');
+  const finEf = hoy < s.fechaFin ? hoy : s.fechaFin;
   const res = Db.tx(function (tx) {
     let sig = pendientes.length ? sprintsProyecto_(p.id).filter(function (x) { return x.numero > s.numero && x.estado === 'Planificado'; })[0] : null;
-    if (pendientes.length && !sig) sig = crearSprintSiguiente_(tx, p, s);
+    if (pendientes.length && !sig) sig = crearSprintSiguiente_(tx, p, s, finEf);
     Db.where('SprintHistorias', { sprintId: s.id }).forEach(function (sh) {
       if (sh.resultado) return;
       const h = hs.filter(function (x) { return x.id === sh.historiaId; })[0];
-      if (h) tx.update('SprintHistorias', sh.id, { resultado: h.estado === ESTADO_HECHO ? 'COMPLETADA' : 'ARRASTRADA', fechaSalida: hoy });
+      if (h) tx.update('SprintHistorias', sh.id, { resultado: terminada_(h) ? 'COMPLETADA' : 'ARRASTRADA', fechaSalida: hoy });
     });
     pendientes.forEach(function (h) {
       const finAnt = h.fechaFinPlan || s.fechaFin;
@@ -646,7 +715,9 @@ function apiCerrarSprint_(q) {
         diasImpacto: Math.max(0, diasEntre_(finAnt, sig.fechaFin, cal)), unidadesImpacto: puntosDe_(h),
         descripcion: txt_((q.comentarios || {})[h.id] || 'No se terminó en ' + nombreSprint_(s), 500), email: Auth.email(), fecha: hoy });
     });
-    const r = tx.update('Sprints', s.id, { estado: 'Cerrado', puntosCompletados: hechos, cerradoPor: Auth.email(), fechaCierre: new Date() });
+    const r = tx.update('Sprints', s.id, { estado: 'Cerrado', puntosCompletados: hechos, cerradoPor: Auth.email(),
+      fechaCierre: hoy < hoy_() ? new Date(hoy + 'T18:00:00') : new Date(), fechaFinReal: hoy < s.fechaFin ? hoy : '', historico: !!s.historico || hoy < hoy_() });
+    auditarHistorico_(tx, 'Sprints', s.id, hoy);
     snapshotScrum_(tx, Db.get('Proyectos', p.id));
     return { sprint: r, completados: hechos, arrastradas: pendientes.length, siguiente: sig ? nombreSprint_(sig) : null };
   });
@@ -659,7 +730,7 @@ function apiCerrarSprint_(q) {
 function burndownSprint_(p, s) {
   const cal = calendarioProyecto_(p);
   const hoy = hoy_();
-  const dias = Calc.diasHabilesEntre(inicioSprint_(s), s.fechaFin, cal);
+  const dias = Calc.diasHabilesEntre(inicioSprint_(s), finSprint_(s), cal);
   const filas = Db.where('SprintHistorias', { sprintId: s.id });
   const movs = Db.where('MovimientosHistoria', { proyectoId: p.id }).filter(function (m) { return m.sprintId === s.id; });
   const comprometido = Number(s.puntosComprometidos) || filas.filter(function (f) { return f.tipo !== 'AGREGADA'; }).reduce(function (a, f) { return a + (Number(f.puntos) || 0); }, 0);
@@ -698,6 +769,7 @@ function apiGetTablero_(q) {
       responsable: nombreUsuario_(h.responsableEmail), tareas: ts.length, tareasHechas: ts.filter(function (t) { return t.hecha; }).length,
       diasEnEstado: Math.max(0, diasEntre_(desde, hoy, cal)), vencida: h.estado !== ESTADO_HECHO && compromiso && compromiso < hoy,
       fechaFinPlan: compromiso, vecesArrastrada: h.vecesArrastrada, observacion: h.observacion, actualizado: h.actualizado || h.creado,
+      aceptada: !!h.aceptada, fechaEjecutado: h.fechaEjecutado,
       impedimento: h.responsableEmail ? impedidos[String(h.responsableEmail).toLowerCase()] || '' : '',
       puedeMover: puedeTrabajarHistoria_(h) && s.estado === 'Activo' && !Auth.cerrado(p.id), mia: String(h.responsableEmail).toLowerCase() === yo
     };
@@ -711,7 +783,9 @@ function apiGetTablero_(q) {
     }),
     motivos: Db.all('Motivos').filter(function (m) { return m.activo; }).map(function (m) { return { id: m.id, motivo: m.motivo }; }),
     miembros: Db.where('Miembros', { proyectoId: p.id }).filter(function (m) { return m.activo; }).map(function (m) { return { email: m.email, nombre: nombreUsuario_(m.email) }; }),
-    permisos: { observar: Auth.can(p.id, 'PLAN_EDITAR'), todos: Auth.can(p.id, 'AVANCE_TODOS') }
+    permisos: { observar: Auth.can(p.id, 'PLAN_EDITAR'), aceptar: Auth.can(p.id, 'PLAN_EDITAR') && !Auth.cerrado(p.id), todos: Auth.can(p.id, 'AVANCE_TODOS') },
+    exigeAceptacion: exigeAceptacion_(),
+    cargaHistorica: !!p.cargaHistorica, diasRetroactivos: Number(ajuste_('historia.diasRetroactivos')) || 0
   };
 }
 
@@ -746,7 +820,10 @@ function apiMoverHistoria_(q) {
     if (abiertas) throw new Error('La historia tiene ' + abiertas + ' tarea(s) sin terminar.');
   }
   const cal = calendarioProyecto_(p);
-  const hoy = hoy_();
+  const movsH = Db.where('MovimientosHistoria', { historiaId: h.id });
+  const ultimoMovH = movsH.reduce(function (m, x) { return x.fecha > m ? x.fecha : m; }, '');
+  const hoy = fechaEfectiva_(p, q.fecha, inicioSprint_(s) > ultimoMovH ? inicioSprint_(s) : ultimoMovH, 'La fecha del movimiento');
+  const historico = hoy < hoy_();
   const lbd = p.lineaBaseVigente ? Db.where('LineaBaseDetalle', { versionId: p.lineaBaseVigente, itemId: h.id })[0] : null;
   const compromiso = lbd ? lbd.fechaFinPlan : h.fechaFinPlan;
   const atraso = a === ESTADO_HECHO && compromiso && hoy > compromiso ? diasEntre_(compromiso, hoy, cal) : 0;
@@ -754,12 +831,13 @@ function apiMoverHistoria_(q) {
     return { requiereMotivo: true, diasAtraso: atraso, mensaje: 'Se ejecuta ' + atraso + ' día(s) hábil(es) después de lo comprometido. Indica el motivo del desfase.' };
   }
   return Db.tx(function (tx) {
-    const patch = { estado: a, fechaEstado: new Date() };
+    const patch = { estado: a, fechaEstado: historico ? new Date(hoy + 'T12:00:00') : new Date() };
     if (a === ESTADO_HECHO) patch.fechaEjecutado = hoy;
-    if (h.estado === ESTADO_HECHO) patch.fechaEjecutado = '';
+    if (h.estado === ESTADO_HECHO) { patch.fechaEjecutado = ''; patch.aceptada = false; patch.aceptadaPor = ''; patch.fechaAceptada = ''; }
     if (a === 'Observado') patch.observacion = comentario;
     if (a === 'En Progreso' && !h.responsableEmail && Auth.can(p.id, 'AVANCE_PROPIO')) patch.responsableEmail = Auth.email();
-    registrarMovimiento_(tx, h, h.estado, a, { motivoId: q.motivoId || '', comentario: comentario });
+    const mov = registrarMovimiento_(tx, h, h.estado, a, { fecha: hoy, motivoId: q.motivoId || '', comentario: comentario, historico: historico });
+    auditarHistorico_(tx, 'MovimientosHistoria', mov.id, hoy);
     if (atraso > 0) {
       tx.insert('Desfases', { proyectoId: p.id, itemTipo: 'HISTORIA', itemId: h.id, sprintId: s.id, motivoId: q.motivoId, diasImpacto: atraso,
         unidadesImpacto: puntosDe_(h), descripcion: comentario || 'Ejecutada con atraso', email: Auth.email(), fecha: hoy });
@@ -767,6 +845,26 @@ function apiMoverHistoria_(q) {
     const r = tx.update('Historias', h.id, patch);
     if (a === ESTADO_HECHO || h.estado === ESTADO_HECHO) snapshotScrum_(tx, p);
     return r;
+  });
+}
+
+/**
+ * El Product Owner acepta (o retira la aceptación de) una historia ejecutada.
+ * Si Ajustes exige la aceptación, solo las aceptadas cuentan para la velocidad.
+ */
+function apiAceptarHistoria_(q) {
+  const h = Db.get('Historias', requerido_(q.id, 'historia'));
+  if (!h) throw new Error('Historia no encontrada.');
+  const p = proyectoScrum_(h.proyectoId);
+  Auth.require(p.id, 'PLAN_EDITAR');
+  if (Auth.cerrado(p.id)) throw new Error('El proyecto está cerrado.');
+  const aceptar = q.aceptar !== false && q.aceptar !== 'false';
+  if (aceptar && h.estado !== ESTADO_HECHO) throw new Error('Solo se acepta una historia ejecutada. Si no cumple sus criterios, márcala como observada.');
+  const s = h.sprintId ? Db.get('Sprints', h.sprintId) : null;
+  if (s && s.estado === 'Cerrado') throw new Error('El sprint de la historia ya está cerrado.');
+  if (!!h.aceptada === aceptar) return h;
+  return Db.tx(function (tx) {
+    return tx.update('Historias', h.id, aceptar ? { aceptada: true, aceptadaPor: Auth.email(), fechaAceptada: hoy_() } : { aceptada: false, aceptadaPor: '', fechaAceptada: '' });
   });
 }
 
@@ -785,7 +883,7 @@ function inicioSprint_(s) {
 /** Sprint iniciado que cubre la fecha (desde su inicio efectivo). */
 function sprintEnFecha_(pid, fecha) {
   const cubre = sprintsProyecto_(pid).filter(function (s) {
-    return s.estado !== 'Planificado' && fecha >= inicioSprint_(s) && fecha <= s.fechaFin;
+    return s.estado !== 'Planificado' && fecha >= inicioSprint_(s) && fecha <= finSprint_(s);
   });
   return cubre.filter(function (s) { return s.estado === 'Activo'; })[0] || cubre[0] || null;
 }
@@ -809,7 +907,9 @@ function apiGetDaily_(q) {
     permisos: { registrar: Auth.can(p.id, 'DAILY') && !Auth.cerrado(p.id) && miembrosDaily_(p).indexOf(Auth.email()) >= 0, gestionar: Auth.can(p.id, 'SPRINT_GESTIONAR') }
   };
   if (!s) return Object.assign(base, { sprint: null, filas: [], dias: [], mio: null, impedimentos: [] });
-  const dias = Calc.diasHabilesEntre(inicioSprint_(s), s.fechaFin, cal);
+  const dias = Calc.diasHabilesEntre(inicioSprint_(s), finSprint_(s), cal);
+  // Los días anteriores al registro del proyecto en MyWay (carga histórica) no cuentan para el cumplimiento
+  const alta = String(p.creado || '').substring(0, 10);
   const personas = miembrosDaily_(p);
   registros.forEach(function (r) { const e = String(r.email).toLowerCase(); if (personas.indexOf(e) < 0 && r.sprintId === s.id) personas.push(e); });
   const idx = {};
@@ -820,6 +920,7 @@ function apiGetDaily_(q) {
       const r = idx[e + '|' + d];
       if (d > hoy) return { fecha: d, estado: 'futuro' };
       if (r) { vencidos++; ok++; return { fecha: d, estado: r.tardio ? 'tarde' : 'ok', impedimento: !!r.tieneImpedimento, id: r.id }; }
+      if (alta && d < alta) return { fecha: d, estado: 'previo' };
       if (Auth.ausente(e, d)) return { fecha: d, estado: 'ausente' };
       if (d < hoy) vencidos++;
       return { fecha: d, estado: d === hoy ? 'pendiente' : 'falta' };
@@ -1194,14 +1295,19 @@ function apiGetDashboardScrum_(q) {
     indicadores: c.indicadores, fechaFinLB: c.fechaFinLB, fechaFinProyectada: c.fechaFinProyectada, diasAtrasoProyectado: c.diasAtrasoProyectado,
     lineaBase: c.vigente ? { version: c.vigente.version, versiones: c.versiones.length } : null,
     curva: curva, burnup: burnup_(p, cal),
-    velocidad: sprints.filter(function (s) { return s.estado === 'Cerrado'; }).map(function (s) { return { sprint: nombreSprint_(s), comprometido: Number(s.puntosComprometidos) || 0, completado: Number(s.puntosCompletados) || 0 }; }),
+    velocidad: sprints.filter(function (s) { return s.estado === 'Cerrado'; }).map(function (s) {
+      const agregado = Db.where('SprintHistorias', { sprintId: s.id }).filter(function (sh) { return sh.tipo === 'AGREGADA' && sh.resultado !== 'QUITADA'; })
+        .reduce(function (a, sh) { return a + (Number(sh.puntos) || 0); }, 0);
+      return { sprint: nombreSprint_(s), comprometido: Number(s.puntosComprometidos) || 0, agregado: agregado, completado: Number(s.puntosCompletados) || 0 };
+    }),
+    cargaHistorica: !!p.cargaHistorica, registrosHistoricos: registrosHistoricos_(p.id),
     sprintActual: sprintActual, pronostico: pron, restantes: restantes,
     cambios: { n: cambios.length, neto: neto, sinVersion: cambios.filter(function (x) { return !x.versionId; }).length },
     pareto: pareto, cumplimientoDaily: cumplimientoDaily, impedimentos: impedimentos,
     riesgos: p.modRiesgos ? Db.where('Riesgos', { proyectoId: p.id }).filter(function (r) { return r.estado === 'Abierto' || r.estado === 'En seguimiento'; })
       .map(function (r) { return { titulo: r.titulo, probabilidad: r.probabilidad, impacto: r.impacto, nivel: nivelRiesgo_(r).nivel }; }) : null,
     incidenciasAbiertas: Db.where('Incidencias', { proyectoId: p.id }).filter(function (i) { return i.estado !== 'Resuelta'; }).length,
-    costos: costos ? { cpi: costos.cpi, eac: costos.eac, bac: costos.bac, moneda: costos.moneda, sinPresupuesto: costos.sinPresupuesto } : null
+    costos: costos ? { cpi: costos.cpi, eac: costos.eac, bac: costos.bac, moneda: costos.moneda, sinPresupuesto: costos.sinPresupuesto, aviso: costos.aviso } : null
   };
 }
 
@@ -1230,6 +1336,15 @@ function congelarScrum_(q, p) {
   const fin = hs.reduce(function (m, h) { return h.fechaFinPlan > m ? h.fechaFinPlan : m; }, '');
   const ini = hs.reduce(function (m, h) { return !m || (h.fechaInicioPlan && h.fechaInicioPlan < m) ? h.fechaInicioPlan : m; }, '');
   const email = Auth.email();
+  const vigencia = fechaVigenciaLB_(p, q.fechaVigencia);
+  const advertencias = [];
+  if (fin < p.fechaFinPlan) {
+    const sinHist = sprintsProyecto_(pid).filter(function (s) { return s.estado === 'Planificado' && !hs.some(function (h) { return h.sprintId === s.id; }); }).length;
+    const enBacklog = historiasProyecto_(pid).filter(function (h) { return !h.sprintId && estadoDoR_(h) === 'Lista'; }).length;
+    advertencias.push('La línea base cubre hasta el ' + fechaTxt_(fin) + ' y el proyecto termina el ' + fechaTxt_(p.fechaFinPlan) + ': desde esa fecha la curva marcará 100% planificado.' +
+      (sinHist || enBacklog ? ' Hay ' + (sinHist ? sinHist + ' sprint(s) sin historias' : '') + (sinHist && enBacklog ? ' y ' : '') + (enBacklog ? enBacklog + ' historia(s) lista(s) en el backlog' : '') +
+        ': asígnalas a los sprints y versiona la línea base para cubrir todo el proyecto.' : ''));
+  }
   let diasProyecto = 0, escalado = false, estado = 'APROBADA';
   if (vigente) {
     diasProyecto = diasEntre_(vigente.fechaFinPlan, fin, cal);
@@ -1241,8 +1356,9 @@ function congelarScrum_(q, p) {
     const v = tx.insert('LineaBaseVersiones', {
       proyectoId: pid, version: version, fecha: new Date(), tipoCambio: tipoCambio, justificacion: txt_(q.justificacion || 'Línea base inicial', 1000),
       solicitadoPor: email, aprobadoPor: estado === 'APROBADA' ? email : '', estado: estado, fechaFinPlan: fin, totalUnidades: total,
-      diasImpacto: diasProyecto, escalado: escalado, fechaDecision: estado === 'APROBADA' ? new Date() : ''
+      diasImpacto: diasProyecto, escalado: escalado, fechaDecision: estado === 'APROBADA' ? new Date() : '', fechaVigencia: vigencia
     });
+    auditarHistorico_(tx, 'LineaBaseVersiones', v.id, vigencia);
     tx.insertMany('LineaBaseDetalle', hs.map(function (h) {
       return { versionId: v.id, proyectoId: pid, itemTipo: 'HISTORIA', itemId: h.id, unidades: puntosDe_(h), fechaInicioPlan: h.fechaInicioPlan || h.fechaFinPlan, fechaFinPlan: h.fechaFinPlan, presupuesto: '' };
     }));
@@ -1275,10 +1391,10 @@ function congelarScrum_(q, p) {
       resumen = { cambios: cambios.length, diasImpactoProyecto: diasProyecto, finAnterior: vigente.fechaFinPlan, finNuevo: fin };
     }
     if (estado === 'PROPUESTA') {
-      return { version: v, resumen: resumen, pendiente: true, escalado: escalado, aprobadores: aprobadoresVersion_(p, v).map(function (e) { return nombreUsuario_(e); }) };
+      return { version: v, resumen: resumen, pendiente: true, escalado: escalado, aprobadores: aprobadoresVersion_(p, v).map(function (e) { return nombreUsuario_(e); }), advertencias: advertencias };
     }
     aplicarVersion_(tx, p, v, ini);
-    return { version: v, resumen: resumen };
+    return { version: v, resumen: resumen, advertencias: advertencias };
   });
 }
 
@@ -1396,7 +1512,7 @@ function pendientesScrum_() {
     const act = sprintActivo_(p.id);
     const cal = calendarioProyecto_(p);
     const yoM = Db.where('Miembros', { proyectoId: p.id }).filter(function (m) { return m.activo && String(m.email).toLowerCase() === yo; })[0];
-    if (act && yoM && rolTiene_(yoM, 'DAILY') && rolTiene_(yoM, 'AVANCE_PROPIO') && Calc.esHabil(hoy, cal) && hoy >= inicioSprint_(act) && hoy <= act.fechaFin && !Auth.ausente(yo, hoy) &&
+    if (act && yoM && rolTiene_(yoM, 'DAILY') && rolTiene_(yoM, 'AVANCE_PROPIO') && Calc.esHabil(hoy, cal) && hoy >= inicioSprint_(act) && hoy <= finSprint_(act) && !Auth.ausente(yo, hoy) &&
       !Db.where('Daily', { proyectoId: p.id, fecha: hoy }).some(function (d) { return String(d.email).toLowerCase() === yo; })) {
       out.daily.push({ proyectoId: p.id, proyecto: p.nombre, sprint: nombreSprint_(act) });
     }
@@ -1468,4 +1584,44 @@ function avisoDailySM() {
       '<p>Estas personas aún no registraron su daily de hoy en <b>' + p.nombre + '</b>:</p><ul>' +
       x.faltan.map(function (e) { return '<li>' + nombreUsuario_(e) + '</li>'; }).join('') + '</ul>');
   });
+}
+
+/**
+ * Trigger diario (hora configurable): avisa por el chat del proyecto (Telegram)
+ * los acuerdos pendientes que vencen hoy o el próximo día hábil, y los vencidos.
+ * Si el proyecto no tiene chat, el aviso sale por correo a cada responsable.
+ * Cada acuerdo se avisa como máximo una vez por día.
+ */
+function avisoAcuerdos() {
+  Db._reset();
+  if (ajuste_('acuerdos.recordatorio') === false) return 0;
+  const hoy = hoy_();
+  let avisados = 0;
+  Db.all('Proyectos').filter(function (p) { return p.estado === 'Activo'; }).forEach(function (p) {
+    const cal = calendarioProyecto_(p);
+    const manana = Calc.sumarHabiles(Calc.addDays(hoy, 1), 0, cal);
+    const lista = Db.where('Acuerdos', { proyectoId: p.id }).filter(function (a) {
+      return a.estado === 'Pendiente' && a.fechaLimite && a.fechaLimite <= manana && a.avisado !== hoy;
+    });
+    if (!lista.length) return;
+    const linea = function (a) { return '• ' + a.descripcion + ' — ' + nombreUsuario_(a.responsableEmail); };
+    const grupos = [
+      ['⚠️ Vencidos', lista.filter(function (a) { return a.fechaLimite < hoy; })],
+      ['📌 Vencen hoy', lista.filter(function (a) { return a.fechaLimite === hoy; })],
+      ['🗓 Vencen el ' + fechaTxt_(manana), lista.filter(function (a) { return a.fechaLimite > hoy; })]
+    ].filter(function (g) { return g[1].length; });
+    const texto = '🤝 *' + p.nombre + '*: acuerdos por cumplir\n' + grupos.map(function (g) { return g[0] + ':\n' + g[1].map(linea).join('\n'); }).join('\n');
+    const enviado = (p.chatWebhook || p.telegramChatId) && avisarChat_(p, texto);
+    if (!enviado) {
+      const porPersona = {};
+      lista.forEach(function (a) { const e = String(a.responsableEmail).toLowerCase(); (porPersona[e] = porPersona[e] || []).push(a); });
+      Object.keys(porPersona).forEach(function (e) {
+        enviarCorreo_('ACUERDOS', [e], 'Acuerdos por cumplir · ' + p.nombre, '<p>Hola ' + nombreUsuario_(e) + ',</p><p>Tienes acuerdos pendientes en <b>' + p.nombre + '</b>:</p><ul>' +
+          porPersona[e].map(function (a) { return '<li>' + a.descripcion + ' (hasta el ' + fechaTxt_(a.fechaLimite) + (a.fechaLimite < hoy ? ', vencido' : '') + ')</li>'; }).join('') + '</ul>');
+      });
+    }
+    Db.tx(function (tx) { lista.forEach(function (a) { tx.update('Acuerdos', a.id, { avisado: hoy }); }); });
+    avisados += lista.length;
+  });
+  return avisados;
 }

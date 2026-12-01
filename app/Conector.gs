@@ -218,8 +218,8 @@ Object.assign(ACCIONES_CONECTOR, {
     const p = proyectoScrumConector_(q.proyecto);
     requiereLiderOAdmin_(p, 'iniciar sprints');
     const s = resolverSprint_(p, q.sprint || 'siguiente');
-    const r = apiIniciarSprint_({ id: s.id, objetivo: q.objetivo || '' });
-    return { mensaje: nombreSprint_(s) + ' iniciado con ' + r.puntosComprometidos + ' puntos comprometidos, hasta el ' + fechaTxt_(s.fechaFin) + '. Objetivo: ' + r.objetivo + '.' };
+    const r = apiIniciarSprint_({ id: s.id, objetivo: q.objetivo || '', fecha: q.fecha || '' });
+    return { mensaje: nombreSprint_(s) + ' iniciado' + (r.fechaInicioReal !== hoy_() ? ' el ' + fechaTxt_(r.fechaInicioReal) : '') + ' con ' + r.puntosComprometidos + ' puntos comprometidos, hasta el ' + fechaTxt_(s.fechaFin) + '. Objetivo: ' + r.objetivo + '.' };
   },
 
   cerrarSprint: function (q) {
@@ -227,7 +227,7 @@ Object.assign(ACCIONES_CONECTOR, {
     requiereLiderOAdmin_(p, 'cerrar sprints');
     const s = resolverSprint_(p, q.sprint || 'actual');
     if (s.estado !== 'Activo') throw new Error(nombreSprint_(s) + ' no está en curso (' + s.estado + ').');
-    const pend = historiasProyecto_(p.id).filter(function (h) { return h.sprintId === s.id && h.estado !== ESTADO_HECHO; });
+    const pend = historiasProyecto_(p.id).filter(function (h) { return h.sprintId === s.id && !terminada_(h); });
     const motivos = {}, comentarios = {};
     (q.motivos || []).forEach(function (m) {
       const h = resolverHistoria_(p, m.historia);
@@ -244,8 +244,8 @@ Object.assign(ACCIONES_CONECTOR, {
         mensaje: 'Quedan ' + faltan.length + ' historia(s) sin terminar en ' + nombreSprint_(s) + '; al cerrar pasan al siguiente sprint. Pregúntale a la persona el motivo del desfase (uno para todas o uno por historia) y vuelve a pedirlo. No se cerró el sprint.',
         historiasPendientes: faltan.map(function (h) { return (h.codigo || h.id) + ' ' + h.titulo + ' (' + h.estado + ')'; }), motivosPosibles: listaMotivos_() };
     }
-    const r = apiCerrarSprint_({ id: s.id, motivos: motivos, comentarios: comentarios });
-    return { mensaje: nombreSprint_(s) + ' cerrado con ' + r.completados + ' de ' + (Number(s.puntosComprometidos) || 0) + ' puntos comprometidos.' +
+    const r = apiCerrarSprint_({ id: s.id, motivos: motivos, comentarios: comentarios, fecha: q.fecha || '' });
+    return { mensaje: nombreSprint_(s) + ' cerrado' + (q.fecha && q.fecha !== hoy_() ? ' el ' + fechaTxt_(q.fecha) : '') + ' con ' + r.completados + ' de ' + (Number(s.puntosComprometidos) || 0) + ' puntos comprometidos.' +
       (r.arrastradas ? ' ' + r.arrastradas + ' historia(s) pasan a ' + r.siguiente + '.' : '') };
   },
 
@@ -390,10 +390,11 @@ Object.assign(ACCIONES_CONECTOR, {
   solicitarLineaBase: function (q) {
     const p = resolverProyecto_(q.proyecto);
     const tipos = { alcance: 'ALCANCE', tiempo: 'TIEMPO', replanificacion: 'REPLANIFICACION' };
-    const r = apiCongelarLineaBase_({ proyectoId: p.id, tipoCambio: tipos[normal_(q.tipo_cambio)] || '', justificacion: q.justificacion || '' });
+    const r = apiCongelarLineaBase_({ proyectoId: p.id, tipoCambio: tipos[normal_(q.tipo_cambio)] || '', justificacion: q.justificacion || '', fechaVigencia: q.vigente_desde || '' });
     const v = r.version;
-    if (r.pendiente) return { mensaje: 'Se solicitó la línea base v' + v.version + ' de ' + p.nombre + '. Queda pendiente de aprobación' + (r.escalado ? ' (escalada al área)' : '') + ' por: ' + r.aprobadores.join(' o ') + '.' };
-    return { mensaje: 'Línea base v' + v.version + ' de ' + p.nombre + ' congelada y vigente (fin ' + fechaTxt_(v.fechaFinPlan) + ').' };
+    const adv = (r.advertencias || []).length ? ' Atención: ' + r.advertencias.join(' ') : '';
+    if (r.pendiente) return { mensaje: 'Se solicitó la línea base v' + v.version + ' de ' + p.nombre + '. Queda pendiente de aprobación' + (r.escalado ? ' (escalada al área)' : '') + ' por: ' + r.aprobadores.join(' o ') + '.' + adv };
+    return { mensaje: 'Línea base v' + v.version + ' de ' + p.nombre + ' congelada y vigente' + (v.fechaVigencia && v.fechaVigencia !== hoy_() ? ' desde el ' + fechaTxt_(v.fechaVigencia) : '') + ' (fin ' + fechaTxt_(v.fechaFinPlan) + ').' + adv };
   },
 
   decidirLineaBase: function (q) {
