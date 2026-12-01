@@ -155,6 +155,22 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   assert(correos.some(c => /Acuerdos por cumplir/.test(c.subject || c.asunto || JSON.stringify(c)))); ok('el aviso de acuerdos sale (por correo si no hay chat)');
   assert.equal(ctx.entorno.ejecutar('', a => a.avisoAcuerdos()), 0); ok('cada acuerdo se avisa una vez por día');
 
+  // =========================================================== Correcciones: daily del SM, días hábiles, días restantes
+  const pc = await proyecto({ tipo: 'SCRUM', nombre: 'Correcciones', fechaInicio: dia(-2), fechaFinPlan: dia(40), duracionSprintDias: 10, diasHabiles: '7,1,2,3,4,5,6,on' });
+  assert.equal((await api('getProyecto', { id: pc.id })).proyecto.diasHabiles, '1,2,3,4,5,6,7'); ok('los días hábiles guardan solo días de la semana (sin "on")');
+  await falla('saveProyecto', { proyecto: Object.assign({}, pc, { diasHabiles: 'on' }) }, /al menos un día/); ok('sin ningún día hábil sale un mensaje claro');
+  await api('saveMiembro', { proyectoId: pc.id, email: DEV, rolProyecto: 'Scrum Master', dedicacionPct: 100 });
+  const hc = await historia(pc.id, 'Historia adelantada', 3);
+  const sc = await api('crearSprint', { proyectoId: pc.id, fechaInicio: dia(10), fechaFin: dia(24), objetivo: 'Adelantar trabajo' });
+  await api('asignarHistoriaSprint', { historiaId: hc.id, sprintId: sc.id, fechaFinPlan: dia(20) });
+  await api('iniciarSprint', { id: sc.id, objetivo: 'Adelantar trabajo' });
+  const antes = correos.length;
+  ctx.entorno.ejecutar('', a => a.recordatorioDaily());
+  assert(correos.slice(antes).some(c => JSON.stringify(c).includes(DEV) && /Daily pendiente/.test(JSON.stringify(c)))); ok('el Scrum Master recibe el recordatorio del daily');
+  const tabC = await api('getTablero', { proyectoId: pc.id });
+  const dashC = await api('getDashboardScrum', { proyectoId: pc.id });
+  assert.equal(tabC.sprint.diasRestantes, dashC.sprintActual.diasRestantes, tabC.sprint.diasRestantes + ' vs ' + dashC.sprintActual.diasRestantes); ok('tablero y dashboard muestran los mismos días restantes');
+
   console.log('\nHistórico: ' + n + ' pruebas OK');
   s.close(); ctx.almacen.cerrar();
   process.exit(0);

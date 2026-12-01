@@ -651,7 +651,7 @@
 
       const fp = document.getElementById('fp');
       const diasSel = function () {
-        return Array.prototype.map.call(fp.querySelectorAll('#dias input:checked'), function (i) { return i.value; }).join(',');
+        return Array.prototype.map.call(fp.querySelectorAll('#dias input[type=checkbox]:not([name]):checked'), function (i) { return i.value; }).join(',');
       };
       const actualizarDias = debounce(function () {
         const f = leerForm(fp);

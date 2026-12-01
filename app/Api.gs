@@ -192,12 +192,19 @@ function apiGetProyecto_(p) {
   };
 }
 
+/** Solo días de la semana válidos (1 a 7), sin repetidos y en orden. */
+function limpiarDias_(v) {
+  const set = {};
+  String(v == null ? '' : v).split(',').forEach(function (x) { const n = Number(String(x).trim()); if (n >= 1 && n <= 7 && n === Math.floor(n)) set[n] = true; });
+  return Object.keys(set).sort().join(',');
+}
+
 function validarProyecto_(d) {
   requerido_(d.nombre, 'Nombre');
   requerido_(d.fechaInicio, 'Fecha de inicio');
   requerido_(d.fechaFinPlan, 'Fecha fin planificada');
   if (d.fechaFinPlan < d.fechaInicio) throw new Error('La fecha fin no puede ser anterior a la fecha de inicio.');
-  const dias = String(d.diasHabiles || '').split(',').filter(function (x) { return x; });
+  const dias = limpiarDias_(d.diasHabiles).split(',').filter(function (x) { return x; });
   if (!dias.length) throw new Error('Selecciona al menos un día hábil.');
   const ua = Number(d.umbralAmarillo), ur = Number(d.umbralRojo);
   if (!(ua > 0 && ur > ua && ur < 1)) throw new Error('Los umbrales deben cumplir 0 < amarillo < rojo < 100%.');
@@ -217,7 +224,7 @@ function apiSaveProyecto_(p) {
     responsableEmail: txt_(d.responsableEmail || u.email, 150).toLowerCase(),
     facilitadorEmail: txt_(d.facilitadorEmail, 150).toLowerCase(),
     fechaInicio: Validar.fecha(d.fechaInicio, 'Fecha de inicio', true), fechaFinPlan: Validar.fecha(d.fechaFinPlan, 'Fecha fin planificada', true),
-    diasHabiles: d.diasHabiles == null ? ajuste_('proyecto.diasHabiles') : txt_(d.diasHabiles, 20),
+    diasHabiles: d.diasHabiles == null ? ajuste_('proyecto.diasHabiles') : limpiarDias_(d.diasHabiles),
     usaFeriados: d.usaFeriados !== false,
     duracionSprintDias: Validar.numero(d.duracionSprintDias, 'Duración del sprint', 1, 30, 0),
     umbralAmarillo: d.umbralAmarillo == null ? ajuste_('semaforo.amarillo') : Validar.numero(d.umbralAmarillo, 'Umbral amarillo', 0.01, 0.98, 4, true),

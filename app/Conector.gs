@@ -182,7 +182,7 @@ Object.assign(ACCIONES_CONECTOR, {
     const p = proyectoScrumConector_(q.proyecto);
     const l = apiListSprints_({ proyectoId: p.id });
     return { duracionDias: l.duracion, sprints: l.sprints.map(function (s) {
-      return nombreSprint_(s) + ' · ' + s.estado + ' · ' + fechaTxt_(s.fechaInicio) + ' a ' + fechaTxt_(s.fechaFin) + ' · ' + s.historias + ' historia(s), ' + s.puntos + ' pts' +
+      return nombreSprint_(s) + ' · ' + s.estado + ' · ' + fechaTxt_(inicioSprint_(s)) + ' a ' + fechaTxt_(s.fechaFin) + (inicioSprint_(s) !== s.fechaInicio ? ' (iniciado antes del ' + fechaTxt_(s.fechaInicio) + ' planificado)' : '') + ' · ' + s.historias + ' historia(s), ' + s.puntos + ' pts' +
         (s.estado !== 'Planificado' ? ', ' + s.hechos + ' ejecutados' : '') + (s.objetivo ? ' · Objetivo: ' + s.objetivo : '');
     }) };
   },
