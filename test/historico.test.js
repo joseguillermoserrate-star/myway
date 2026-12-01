@@ -301,8 +301,19 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   assert((await quitar.json()).ok && fs.readdirSync(dirAdj).length === 0); ok('al quitar un respaldo se borra también el archivo');
   await api('eliminarAdjunto', { id: enl.id });
 
+  // Aislamiento: quien no es del proyecto no ve ni agrega respaldos
+  await api('saveUsuario', { email: 'ajeno@empresa.com', nombre: 'Ajeno', rolGlobal: 'Usuario', activo: true });
+  const enl2 = await api('agregarEnlace', { proyectoId: pto.id, itemTipo: 'ACTIVIDAD', itemId: actv.id, url: 'https://drive.google.com/aislado' });
+  assert(!ctx.entorno.api('ajeno@empresa.com', 'listAdjuntos', { proyectoId: pto.id, itemTipo: 'ACTIVIDAD', itemId: actv.id }).ok);
+  assert(!ctx.entorno.api('ajeno@empresa.com', 'verAdjunto', { id: enl2.id }).ok);
+  assert(!ctx.entorno.api('ajeno@empresa.com', 'agregarEnlace', { proyectoId: pto.id, itemTipo: 'ACTIVIDAD', itemId: actv.id, url: 'https://x.com/a' }).ok);
+  assert(!ctx.entorno.api('ajeno@empresa.com', 'eliminarAdjunto', { id: enl2.id }).ok); ok('quien no es del proyecto no ve, agrega ni borra respaldos');
+  await api('eliminarAdjunto', { id: enl2.id });
   // Proyecto cerrado: se pueden seguir agregando respaldos y solo el administrador los limpia
   await api('cerrarProyecto', { proyectoId: pto.id, resultado: 'Completado', resumen: 'Proyecto de prueba cerrado sin pendientes.', entregablesAceptados: true });
+  ctx.op.maxTotalAdjuntosMB = 0.0001;
+  assert(!(await subirT('lleno.pdf', pdfT)).ok); ok('el tope de espacio rechaza subidas cuando el servidor está lleno');
+  ctx.op.maxTotalAdjuntosMB = 5120;
   assert((await subirT('cierre.pdf', pdfT)).ok); ok('un proyecto cerrado sigue aceptando respaldos');
   await api('agregarEnlace', { proyectoId: pto.id, itemTipo: 'ACTIVIDAD', itemId: actv.id, url: 'https://drive.google.com/x' });
   const cierreT = await api('getCierre', { proyectoId: pto.id });

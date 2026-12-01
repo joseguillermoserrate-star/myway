@@ -36,7 +36,8 @@ const CFG = {
   } : null,
   tz: 'America/La_Paz',
   diasRespaldo: Number(process.env.BACKUP_DAYS) || 14,
-  maxAdjuntoMB: Number(process.env.MAX_ADJUNTO_MB) || 25
+  maxAdjuntoMB: Number(process.env.MAX_ADJUNTO_MB) || 25,
+  maxTotalAdjuntosMB: Number(process.env.MAX_ADJUNTOS_TOTAL_MB) || 5120
 };
 const DIR_APP = path.join(__dirname, 'app');
 const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -120,6 +121,7 @@ function crearApp(ctx) {
   app.use((req, res, next) => {
     res.set({
       'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin',
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Resource-Policy': 'same-origin',
       'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'self' https://accounts.google.com"
     });
     if (seguro) res.set('Strict-Transport-Security', 'max-age=31536000');
@@ -166,7 +168,9 @@ function crearApp(ctx) {
   // Límite de intentos de ingreso (por IP y por correo)
   const intentos = new Map();
   function bloqueado(clave) { const x = intentos.get(clave); return x && x.n >= 8 && Date.now() - x.desde < 15 * 60000; }
-  function fallo(clave) { const x = intentos.get(clave); if (!x || Date.now() - x.desde > 15 * 60000) intentos.set(clave, { n: 1, desde: Date.now() }); else x.n++; }
+  function fallo(clave) {
+    if (intentos.size > 5000) { const t = Date.now(); intentos.forEach((v, k) => { if (t - v.desde > 15 * 60000) intentos.delete(k); }); }
+    const x = intentos.get(clave); if (!x || Date.now() - x.desde > 15 * 60000) intentos.set(clave, { n: 1, desde: Date.now() }); else x.n++; }
 
   const form = express.urlencoded({ extended: false, limit: '20kb' });
 
@@ -314,6 +318,7 @@ a.style.cssText='color:inherit;text-decoration:none;font-size:14px;padding:6px 1
   // ---- Respaldos: archivos adjuntos a actividades e historias
   const dirAdjuntos = path.join(op.datos, 'adjuntos');
   fs.mkdirSync(dirAdjuntos, { recursive: true });
+  const subidas = new Map();
   const MIME_SEGURO = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i;
 
   const firmaOk = (ext, b) => {
@@ -332,6 +337,13 @@ a.style.cssText='color:inherit;text-decoration:none;font-size:14px;padding:6px 1
       const d = JSON.parse(decodeURIComponent(String(req.headers['x-adjunto'] || '{}')));
       const buf = req.body;
       if (!Buffer.isBuffer(buf) || !buf.length) throw new Error('El archivo llegó vacío.');
+      // Límites: 40 subidas por hora y por persona, y tope total de espacio
+      const ahora = Date.now(), uso = subidas.get(req.usuario) || { desde: ahora, n: 0 };
+      if (ahora - uso.desde > 3600e3) { uso.desde = ahora; uso.n = 0; }
+      if (++uso.n > 40) { subidas.set(req.usuario, uso); throw new Error('Demasiadas subidas seguidas. Intenta en un rato.'); }
+      subidas.set(req.usuario, uso);
+      const usado = fs.readdirSync(dirAdjuntos).reduce((t, f) => { try { return t + fs.statSync(path.join(dirAdjuntos, f)).size; } catch (e) { return t; } }, 0);
+      if (usado + buf.length > op.maxTotalAdjuntosMB * 1048576) throw new Error('El espacio de respaldos del servidor está lleno. Avisa al administrador para que limpie proyectos cerrados.');
       const nombre = String(d.nombre || '').replace(/[\\/\0]/g, '_').slice(0, 150);
       const ext = (nombre.toLowerCase().match(/\.([a-z0-9]{1,5})$/) || [])[1] || '';
       const prep = entorno.api(req.usuario, 'prepararArchivo', { proyectoId: d.proyectoId, itemTipo: d.itemTipo, itemId: d.itemId, nombre });
