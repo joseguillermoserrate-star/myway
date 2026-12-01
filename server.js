@@ -380,6 +380,13 @@ a.style.cssText='color:inherit;text-decoration:none;font-size:14px;padding:6px 1
   });
 
   const ACCIONES_SERVIDOR = {
+    /** Limpieza de respaldos de un proyecto cerrado (administrador): borra registros y archivos. */
+    limpiarAdjuntosProyecto(email, q) {
+      const r = entorno.api(email, 'limpiarAdjuntosProyecto', q);
+      if (!r.ok) throw new Error(r.error);
+      r.data.archivos.forEach(f => { try { fs.unlinkSync(path.join(dirAdjuntos, path.basename(f))); } catch (e) { /* ya no estaba */ } });
+      return { quitados: r.data.quitados };
+    },
     /** Enlace de un solo uso para crear o restablecer la contraseña de un usuario (solo administradores). */
     authEnlaceAcceso(email, q) {
       if (!entorno.esAdmin(email)) throw new Error('Solo los administradores generan enlaces de acceso.');

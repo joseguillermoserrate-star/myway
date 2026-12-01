@@ -262,7 +262,10 @@
           (c.puedeReabrir ? '<button id="btnReabrir">Reabrir</button>' : '') + '</div>' +
           '<p style="margin:0 0 12px">' + esc(k.resumen) + '</p>' +
           '<div class="kpis" style="margin:0">' + kpi('Avance final', fmtPct(k.avanceFinal), '') + kpi('Índice de avance', k.spiFinal == null ? '—' : dec2(k.spiFinal), '') +
-            kpi('Índice de costo', k.cpiFinal == null ? '—' : dec2(k.cpiFinal), '') + kpi('Cambios aprobados', String(k.cambiosAprobados || 0), '') + '</div></div>';
+            kpi('Índice de costo', k.cpiFinal == null ? '—' : dec2(k.cpiFinal), '') + kpi('Cambios aprobados', String(k.cambiosAprobados || 0), '') + '</div></div>' +
+          '<div class="card"><div class="page-head" style="margin-bottom:6px"><div><h3>Respaldos y documentos</h3><div class="small muted">' + c.adjuntos.archivos + ' archivo(s) · ' +
+            (c.adjuntos.bytes / 1048576).toFixed(1) + ' MB · ' + c.adjuntos.enlaces + ' enlace(s). Se siguen consultando y agregando en cada actividad o historia.</div></div>' +
+            (c.puedeLimpiarAdjuntos && c.adjuntos.total ? '<div class="btn-row"><button id="btnLimpiarArch"' + (c.adjuntos.archivos ? '' : ' disabled') + '>Borrar solo archivos</button><button id="btnLimpiarTodo" class="danger">Borrar todos los respaldos</button></div>' : '') + '</div></div>';
       } else {
         const avisos = [];
         if (pe.actividades) avisos.push(pe.actividades + ' actividad(es) sin terminar');
@@ -312,6 +315,12 @@
               return A.api('cerrarProyecto', d).then(function () { U.toast('Proyecto cerrado', 'ok'); recargar(pid, 'cierre'); });
             } });
       });
+      const limpiar = function (soloArchivos) {
+        if (!window.confirm(soloArchivos ? '¿Borrar los ' + c.adjuntos.archivos + ' archivo(s) subidos de este proyecto cerrado? Los enlaces se conservan. No se puede deshacer.'
+          : '¿Borrar TODOS los respaldos (archivos y enlaces) de este proyecto cerrado? No se puede deshacer.')) return;
+        A.api('limpiarAdjuntosProyecto', { proyectoId: pid, soloArchivos: soloArchivos }).then(function (r) { U.toast(r.quitados + ' respaldo(s) borrado(s)', 'ok'); recargar(pid, 'cierre'); }).catch(U.err);
+      };
+      on('btnLimpiarArch', function () { limpiar(true); }); on('btnLimpiarTodo', function () { limpiar(false); });
       on('btnReabrir', function () {
         U.modal('Reabrir proyecto', '<label>Motivo *</label><textarea name="motivo" required minlength="10"></textarea>', {
           okText: 'Reabrir', onOk: function (root) {

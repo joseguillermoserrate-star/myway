@@ -14,7 +14,8 @@ const ACCIONES_ADJUNTOS = {
   prepararArchivo: apiPrepararArchivo_,
   registrarArchivo: apiRegistrarArchivo_,
   eliminarAdjunto: apiEliminarAdjunto_,
-  verAdjunto: apiVerAdjunto_
+  verAdjunto: apiVerAdjunto_,
+  limpiarAdjuntosProyecto: apiLimpiarAdjuntosProyecto_
 };
 
 const EXT_ADJUNTO = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'xlsm', 'ppt', 'pptx', 'odt', 'ods', 'csv', 'txt', 'md', 'json',
@@ -38,12 +39,23 @@ function puedeBorrarAdjunto_(r) {
   return String(r.email).toLowerCase() === Auth.email() || Auth.can(r.proyectoId, 'PLAN_EDITAR') || Auth.isAdmin();
 }
 
+/** Quien trabaja el proyecto puede adjuntar; en proyectos cerrados también (para guardar el cierre), siendo miembro o administrador. */
+function puedeAdjuntar_(pid) {
+  if (Auth.cerrado(pid)) return Auth.isAdmin() || !!Auth.projectRole(pid);
+  return Auth.canWork(pid);
+}
+
+function requireAdjuntar_(pid) {
+  Auth.requireUser();
+  if (!puedeAdjuntar_(pid)) throw new Error('Solo quienes trabajan en el proyecto agregan respaldos.');
+}
+
 function apiListAdjuntos_(q) {
   const pid = requerido_(q.proyectoId, 'proyecto');
   Auth.requireView(pid);
   const it = itemAdjunto_(pid, q.itemTipo, requerido_(q.itemId, 'elemento'));
   return {
-    puedeAgregar: Auth.canWork(pid) && !Auth.cerrado(pid),
+    puedeAgregar: puedeAdjuntar_(pid),
     items: Db.where('Adjuntos', { proyectoId: pid, itemTipo: it.tipo, itemId: it.item.id })
       .sort(function (a, b) { return a.creado < b.creado ? 1 : -1; })
       .map(function (r) {
@@ -55,8 +67,7 @@ function apiListAdjuntos_(q) {
 
 function apiAgregarEnlace_(q) {
   const pid = requerido_(q.proyectoId, 'proyecto');
-  Auth.requireWork(pid);
-  if (Auth.cerrado(pid)) throw new Error('El proyecto está cerrado: solo se puede consultar.');
+  requireAdjuntar_(pid);
   const it = itemAdjunto_(pid, q.itemTipo, requerido_(q.itemId, 'elemento'));
   const url = txt_(requerido_(q.url, 'Enlace'), 1000);
   if (!/^https?:\/\/[^\s]+$/i.test(url)) throw new Error('El enlace debe empezar con http:// o https:// (por ejemplo, el enlace de Drive o SharePoint).');
@@ -71,8 +82,7 @@ function apiAgregarEnlace_(q) {
 /** Valida permisos, elemento y tipo de archivo antes de que el servidor guarde los bytes. */
 function apiPrepararArchivo_(q) {
   const pid = requerido_(q.proyectoId, 'proyecto');
-  Auth.requireWork(pid);
-  if (Auth.cerrado(pid)) throw new Error('El proyecto está cerrado: solo se puede consultar.');
+  requireAdjuntar_(pid);
   itemAdjunto_(pid, q.itemTipo, requerido_(q.itemId, 'elemento'));
   const nombre = txt_(requerido_(q.nombre, 'Nombre del archivo'), 150);
   if (EXT_ADJUNTO.indexOf(extAdjunto_(nombre)) < 0) throw new Error('Ese tipo de archivo no se admite. Usa: ' + EXT_ADJUNTO.join(', ') + '. Para otros, sube el archivo a Drive y agrega el enlace.');
@@ -96,7 +106,7 @@ function adjuntoDe_(id) {
 
 function apiEliminarAdjunto_(q) {
   const r = adjuntoDe_(q.id);
-  Auth.requireWork(r.proyectoId);
+  requireAdjuntar_(r.proyectoId);
   if (!puedeBorrarAdjunto_(r)) throw new Error('Solo quien lo subió o quien gestiona el plan puede quitar este respaldo.');
   Db.tx(function (tx) { tx.remove('Adjuntos', r.id); });
   return { archivo: r.archivo || '' };
@@ -112,4 +122,28 @@ function apiVerAdjunto_(q) {
 function archivosAdjuntosVigentes() {
   Db._reset();
   return Db.all('Adjuntos').filter(function (r) { return r.archivo; }).map(function (r) { return r.archivo; });
+}
+
+/** Resumen de respaldos de un proyecto (para la pestaña Cierre). */
+function resumenAdjuntos_(pid) {
+  const l = Db.where('Adjuntos', { proyectoId: pid });
+  const arch = l.filter(function (r) { return r.tipo === 'ARCHIVO'; });
+  return { total: l.length, enlaces: l.length - arch.length, archivos: arch.length, bytes: arch.reduce(function (s, r) { return s + (Number(r.tamano) || 0); }, 0) };
+}
+
+/** Solo administradores y solo en proyectos cerrados: borra todos los respaldos. Devuelve los archivos para que el servidor los elimine. */
+function apiLimpiarAdjuntosProyecto_(q) {
+  if (!Auth.isAdmin()) throw new Error('Solo un administrador limpia los respaldos de un proyecto.');
+  const pid = requerido_(q.proyectoId, 'proyecto');
+  const p = Db.get('Proyectos', pid);
+  if (!p) throw new Error('El proyecto no existe.');
+  if (p.estado !== 'Cerrado') throw new Error('Solo se limpian los respaldos de proyectos cerrados.');
+  const l = Db.where('Adjuntos', { proyectoId: pid });
+  if (q.soloArchivos === true || q.soloArchivos === 'true') {
+    const arch = l.filter(function (r) { return r.tipo === 'ARCHIVO'; });
+    Db.tx(function (tx) { arch.forEach(function (r) { tx.remove('Adjuntos', r.id); }); });
+    return { quitados: arch.length, archivos: arch.map(function (r) { return r.archivo; }) };
+  }
+  Db.tx(function (tx) { l.forEach(function (r) { tx.remove('Adjuntos', r.id); }); });
+  return { quitados: l.length, archivos: l.filter(function (r) { return r.archivo; }).map(function (r) { return r.archivo; }) };
 }

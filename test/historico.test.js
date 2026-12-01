@@ -275,6 +275,7 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   const enl = await api('agregarEnlace', { proyectoId: pto.id, itemTipo: 'ACTIVIDAD', itemId: actv.id, url: 'https://drive.google.com/file/d/abc', nombre: 'Plano' });
   await falla('agregarEnlace', { proyectoId: pto.id, itemTipo: 'ACTIVIDAD', itemId: actv.id, url: 'javascript:alert(1)' }, /http/); ok('solo se aceptan enlaces http(s)');
   await falla('agregarEnlace', { proyectoId: pto.id, itemTipo: 'ACTIVIDAD', itemId: hc.id, url: 'https://x.com/a' }, /No encontré/); ok('el respaldo debe pertenecer a un elemento del proyecto');
+  const subirT = async (n, b) => (await subir(n, b)).json();
   const subir = (nombre, bytes, extra = {}) => web('/adjuntos/subir', { method: 'POST', headers: { 'X-MyWay': '1', 'Content-Type': 'application/octet-stream', 'X-Adjunto': encodeURIComponent(JSON.stringify(Object.assign({ proyectoId: pto.id, itemTipo: 'ACTIVIDAD', itemId: actv.id, nombre, mime: 'application/pdf' }, extra))) }, body: bytes });
   const pdfT = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(200, 65)]);
   const upT = await (await subir('acta.pdf', pdfT)).json();
@@ -299,6 +300,18 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   const quitar = await web('/adjuntos/' + archT.id + '/quitar', { method: 'POST', headers: { 'X-MyWay': '1', 'Content-Type': 'application/json' }, body: '{}' });
   assert((await quitar.json()).ok && fs.readdirSync(dirAdj).length === 0); ok('al quitar un respaldo se borra también el archivo');
   await api('eliminarAdjunto', { id: enl.id });
+
+  // Proyecto cerrado: se pueden seguir agregando respaldos y solo el administrador los limpia
+  await api('cerrarProyecto', { proyectoId: pto.id, resultado: 'Completado', resumen: 'Proyecto de prueba cerrado sin pendientes.', entregablesAceptados: true });
+  assert((await subirT('cierre.pdf', pdfT)).ok); ok('un proyecto cerrado sigue aceptando respaldos');
+  await api('agregarEnlace', { proyectoId: pto.id, itemTipo: 'ACTIVIDAD', itemId: actv.id, url: 'https://drive.google.com/x' });
+  const cierreT = await api('getCierre', { proyectoId: pto.id });
+  assert(cierreT.adjuntos.archivos === 1 && cierreT.puedeLimpiarAdjuntos); ok('el cierre resume los respaldos y habilita la limpieza al administrador');
+  assert(!ctx.entorno.api(ANA, 'limpiarAdjuntosProyecto', { proyectoId: pto.id }).ok); ok('quien no es administrador no limpia respaldos');
+  const lim = await api('limpiarAdjuntosProyecto', { proyectoId: pto.id, soloArchivos: true });
+  assert(lim.quitados === 1 && fs.readdirSync(dirAdj).length === 0); ok('el administrador borra solo los archivos del proyecto cerrado (registro y disco)');
+  assert((await api('listAdjuntos', { proyectoId: pto.id, itemTipo: 'ACTIVIDAD', itemId: actv.id })).items.length === 1); ok('los enlaces se conservan');
+  await falla('limpiarAdjuntosProyecto', { proyectoId: pid }, /cerrados/); ok('no se limpian respaldos de proyectos abiertos');
 
   // =========================================================== Eliminar proyecto (administrador)
   const pe = await proyecto({ tipo: 'SCRUM', nombre: 'Para borrar', fechaInicio: dia(-1), fechaFinPlan: dia(30), duracionSprintDias: 5 });
