@@ -647,6 +647,7 @@
             (pr.chatWebhook || pr.telegramChatId ? ' <a href="#" id="lnkProbarChat">Enviar mensaje de prueba</a>' : '') + '</div>' +
         '</div></div></details></div>' +
         '<div class="btn-row" style="margin-top:20px;justify-content:flex-end">' +
+          (editar && S.boot.esAdmin ? '<button class="danger" id="btnEliminar" style="margin-right:auto">Eliminar proyecto…</button>' : '') +
           '<button id="btnCancel">Cancelar</button><button class="primary" id="btnSave">' + (editar ? 'Guardar cambios' : 'Crear proyecto') + '</button></div></div>';
 
       const fp = document.getElementById('fp');
@@ -679,6 +680,18 @@
             a.onclick = function (e) { e.preventDefault(); fp.querySelector('[name=telegramChatId]').value = a.getAttribute('data-tg'); caja.textContent = 'Grupo elegido: ' + a.textContent + '. Guarda los cambios y luego envía el mensaje de prueba.'; };
           });
         }).catch(function (e) { caja.textContent = ''; err(e); });
+      };
+      const bel = document.getElementById('btnEliminar');
+      if (bel) bel.onclick = function () {
+        modal('Eliminar proyecto',
+          '<p>Vas a eliminar <b>' + esc(pr.nombre) + '</b> con todo su historial: historias, sprints, actividades, línea base, daily, riesgos y costos. <b>No se puede deshacer.</b></p>' +
+          '<p class="small muted">Si solo quieres sacarlo de la vista, cámbiale el estado a "Archivado" en Opciones avanzadas.</p>' +
+          '<label>Escribe el nombre del proyecto para confirmar</label><input type="text" name="nombreConfirmado" autocomplete="off" required>',
+          { okText: 'Eliminar definitivamente', onOk: function (m) {
+              const v = m.querySelector('[name=nombreConfirmado]').value;
+              if (v.trim() !== String(pr.nombre).trim()) { toast('El nombre no coincide.', 'error'); return false; }
+              return api('eliminarProyecto', { proyectoId: pr.id, nombreConfirmado: v }).then(function () { toast('Proyecto eliminado', 'ok'); go('home'); });
+            } });
       };
       document.getElementById('btnCancel').onclick = function () {
         editar ? go('proyecto', { id: pr.id }) : go('lista', { tipo: tipo });

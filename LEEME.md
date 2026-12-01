@@ -73,3 +73,6 @@ npm test
 ```
 
 Requiere Node 22.5 o superior (usa `node:sqlite`). La lógica de la app está en `app/`, en los mismos archivos `.gs` y `.html` de la versión Apps Script. `runtime/` los ejecuta en el servidor.
+
+## Eliminar un proyecto (administrador)
+En **Configuración del proyecto → Eliminar proyecto…** el administrador puede borrar un proyecto con todo su historial (historias, sprints, actividades, línea base, daily, riesgos, costos). Hay que escribir el nombre exacto del proyecto para confirmar y no se puede deshacer. Desde Claude existe `eliminar_proyecto`, que pide `confirmar: true` después de que la persona lo confirme. Si solo se quiere ocultar, basta archivarlo.
