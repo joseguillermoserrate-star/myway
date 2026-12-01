@@ -466,7 +466,7 @@ Object.assign(ACCIONES_CONECTOR, {
     const e = c.evm || {};
     return {
       moneda: c.moneda, presupuesto: e.bac, valorPlanificado: e.pv, valorGanado: e.ev, costoReal: e.ac, cpi: e.cpi, spi: e.spi,
-      estimadoAlTerminar: e.eac, variacionAlTerminar: e.vac,
+      estimadoAlTerminar: e.eac, variacionAlTerminar: e.vac, aviso: e.aviso || undefined,
       gastos: c.gastos.slice(0, 30).map(function (g) { return fechaTxt_(g.fecha) + ' · ' + g.monto + ' ' + c.moneda + ' · ' + g.descripcion + (g.actividad ? ' · ' + g.actividad : '') + (g.comprobante ? ' · comp. ' + g.comprobante : ''); })
     };
   },

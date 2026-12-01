@@ -147,6 +147,14 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   const hist = await api('historialAvance', { proyectoId: pt.id });
   assert(hist[0].historico === true); ok('el avance con fecha pasada queda marcado como histórico');
 
+  const cs2 = await api('getCostos', { proyectoId: pt.id });
+  assert(/Aún no hay gastos/.test(cs2.evm.aviso), cs2.evm.aviso); ok('avisa que sin gastos el índice de costo no es confiable');
+  await api('saveGasto', { proyectoId: pt.id, fecha: dia(-11), monto: 10, descripcion: 'Licencia' });
+  const cs3 = await api('getCostos', { proyectoId: pt.id });
+  assert(cs3.evm.cpi >= 1.5 && /muy alto/.test(cs3.evm.aviso), JSON.stringify(cs3.evm.aviso)); ok('avisa cuando el índice de costo es sospechosamente alto');
+  const dtk = await api('getDashboardTradicional', { proyectoId: pt.id });
+  assert(dtk.fechaFinProyectada && dtk.fechaFinProyectada > hoy, String(dtk.fechaFinProyectada)); ok('el pronóstico de fin sigue calculándose con el ritmo promediado');
+
   // =========================================================== Aviso de acuerdos
   await api('saveEvento', { proyectoId: pr2.id, tipo: 'PLANNING', fecha: hoy, sprintIds: gen[0].id, asistentes: ADMIN,
     acuerdos: [{ descripcion: 'Pedir accesos al banco', responsableEmail: ADMIN, fechaLimite: hoy }] });

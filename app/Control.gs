@@ -248,12 +248,18 @@ function evmCostos_(p) {
   const PV = Calc.valorEn(pv, corte).acum, EV = Calc.valorEn(ev, corte).acum, AC = Calc.valorEn(ac, corte).acum;
   const cpi = AC > 0 ? EV / AC : null, spi = PV > 0 ? EV / PV : null;
   const eac = cpi ? pres.bac / cpi : (pres.bac ? Math.max(pres.bac, AC) : AC);
+  // Un índice de costo muy alto casi siempre significa gastos sin registrar (mano de obra, por ejemplo), no ahorro real
+  let avisoCosto = '';
+  if (pres.bac && EV > 0 && (AC <= 0 || (cpi && cpi >= 1.5))) {
+    avisoCosto = AC <= 0 ? 'Aún no hay gastos registrados: el índice de costo y la estimación al terminar no son confiables.'
+      : 'El índice de costo (' + Calc.round(cpi, 2) + ') es muy alto: revisa que estén registrados todos los gastos (incluida la mano de obra) antes de confiar en la estimación al terminar.';
+  }
   return {
     moneda: p.moneda || 'Bs', bac: Calc.round(pres.bac), pv: Calc.round(PV), ev: Calc.round(EV), ac: Calc.round(AC),
     cv: Calc.round(EV - AC), sv: Calc.round(EV - PV),
     cpi: cpi == null ? null : Calc.round(cpi, 3), spi: spi == null ? null : Calc.round(spi, 3),
     eac: Calc.round(eac), etc: Calc.round(Math.max(0, eac - AC)), vac: Calc.round(pres.bac - eac),
-    sinPresupuesto: !pres.bac, sinLineaBase: !p.lineaBaseVigente, aviso: pres.aviso || '',
+    sinPresupuesto: !pres.bac, sinLineaBase: !p.lineaBaseVigente, aviso: [pres.aviso, avisoCosto].filter(function (x) { return x; }).join(' '),
     serie: pv.map(function (x, i) {
       return { fecha: x.fecha, pv: Calc.round(x.acum), ev: x.fecha <= hoy ? Calc.round(ev[i].acum) : null, ac: x.fecha <= hoy ? Calc.round(ac[i].acum) : null };
     }).filter(function (x, i, arr) { return Calc.esHabil(x.fecha, cal) || i === 0 || i === arr.length - 1 || x.fecha === hoy; })

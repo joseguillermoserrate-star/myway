@@ -179,7 +179,7 @@ function curvaComun_(p, cal, itemsVig, itemsOrig, eventos, ultimaFechaReporte, v
   const realPct = total ? vReal.acum / total : 0;
   const ind = Calc.indicadores(planPct, realPct, p.umbralAmarillo, p.umbralRojo);
 
-  // Proyección de fin con ritmo reciente (últimos 10 días hábiles) o promedio
+  // Proyección de fin: promedio entre el ritmo reciente (últimos 10 días hábiles) y el de todo el proyecto
   let finProyectado = null;
   const restante = total - vReal.acum;
   if (total && restante <= 0.0001) {
@@ -188,7 +188,9 @@ function curvaComun_(p, cal, itemsVig, itemsOrig, eventos, ultimaFechaReporte, v
     const diasTrans = Math.max(1, Calc.contarHabiles(desde, corte, cal));
     const hace10 = Calc.diasHabilesEntre(desde, corte, cal).slice(-11)[0] || desde;
     const ritmoReciente = (vReal.acum - Calc.valorEn(real, hace10).acum) / Math.max(1, Calc.contarHabiles(hace10, corte, cal) - 1);
-    const ritmo = ritmoReciente > 0 ? ritmoReciente : vReal.acum / diasTrans;
+    // El ritmo de los últimos días es ruidoso (un solo día fuerte adelanta mucho el fin): se promedia con el ritmo de todo el proyecto
+    const ritmoGlobal = vReal.acum / diasTrans;
+    const ritmo = ritmoReciente > 0 && ritmoGlobal > 0 ? (ritmoReciente + ritmoGlobal) / 2 : (ritmoReciente > 0 ? ritmoReciente : ritmoGlobal);
     finProyectado = Calc.proyectarFin(corte, restante, ritmo, cal);
   }
   const finLB = itemsVig.reduce(function (m, it) { return it.fin > m ? it.fin : m; }, '');
