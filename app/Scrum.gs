@@ -775,7 +775,7 @@ function apiGetTablero_(q) {
     };
   });
   return {
-    sprint: Object.assign({}, s, { nombre: nombreSprint_(s), inicioEfectivo: inicioSprint_(s), diasRestantes: s.estado === 'Activo' ? Math.max(0, Calc.contarHabiles(hoy > s.fechaInicio ? Calc.addDays(hoy, 1) : s.fechaInicio, s.fechaFin, cal)) : null }),
+    sprint: Object.assign({}, s, { nombre: nombreSprint_(s), inicioEfectivo: inicioSprint_(s), diasRestantes: s.estado === 'Activo' ? Math.max(0, Calc.contarHabiles(hoy >= inicioSprint_(s) ? Calc.addDays(hoy, 1) : inicioSprint_(s), s.fechaFin, cal)) : null }),
     sprints: sprints.map(function (x) { return { id: x.id, nombre: nombreSprint_(x), estado: x.estado }; }),
     columnas: ESTADOS_HISTORIA.map(function (e) {
       const cards = hs.filter(function (h) { return h.estado === e; });
@@ -871,7 +871,7 @@ function apiAceptarHistoria_(q) {
 // ============================================================ DAILY
 /** Quienes deben registrar el daily: los Developers (registran su daily y ejecutan el trabajo). */
 function miembrosDaily_(p) {
-  return Db.where('Miembros', { proyectoId: p.id }).filter(function (m) { return m.activo && rolTiene_(m, 'DAILY') && rolTiene_(m, 'AVANCE_PROPIO'); })
+  return Db.where('Miembros', { proyectoId: p.id }).filter(function (m) { return m.activo && rolTiene_(m, 'DAILY'); })
     .map(function (m) { return String(m.email).toLowerCase(); });
 }
 
@@ -1512,7 +1512,7 @@ function pendientesScrum_() {
     const act = sprintActivo_(p.id);
     const cal = calendarioProyecto_(p);
     const yoM = Db.where('Miembros', { proyectoId: p.id }).filter(function (m) { return m.activo && String(m.email).toLowerCase() === yo; })[0];
-    if (act && yoM && rolTiene_(yoM, 'DAILY') && rolTiene_(yoM, 'AVANCE_PROPIO') && Calc.esHabil(hoy, cal) && hoy >= inicioSprint_(act) && hoy <= finSprint_(act) && !Auth.ausente(yo, hoy) &&
+    if (act && yoM && rolTiene_(yoM, 'DAILY') && Calc.esHabil(hoy, cal) && hoy >= inicioSprint_(act) && hoy <= finSprint_(act) && !Auth.ausente(yo, hoy) &&
       !Db.where('Daily', { proyectoId: p.id, fecha: hoy }).some(function (d) { return String(d.email).toLowerCase() === yo; })) {
       out.daily.push({ proyectoId: p.id, proyecto: p.nombre, sprint: nombreSprint_(act) });
     }
