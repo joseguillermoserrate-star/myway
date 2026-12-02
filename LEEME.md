@@ -135,4 +135,4 @@ Revisión de la experiencia tras las funciones nuevas:
 - Sin historial: se elimina sin más, previa confirmación.
 - Con historial: la app avisa dónde aparece y ofrece eliminar de todos modos. Sus registros se conservan con su correo. Se recomienda desactivar en su lugar.
 - Siempre se bloquea eliminarse a uno mismo.
-- Se borran sus llaves del conector y sus preferencias de avisos. Sus credenciales de acceso quedan en la base, pero no sirven sin una cuenta activa en la app.
+- Se borran sus llaves del conector (dejan de funcionar al instante) y sus preferencias de avisos. Sus credenciales de acceso quedan en la base, pero no sirven sin una cuenta activa en la app.
