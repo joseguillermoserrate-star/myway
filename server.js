@@ -42,6 +42,24 @@ const CFG = {
 const DIR_APP = path.join(__dirname, 'app');
 /** Solo vuelve a direcciones internas de la app del tipo /?p=PRY-0001&tab=avance (evita redirecciones abiertas). */
 const destinoSeguro = s => (typeof s === 'string' && /^\/\?[A-Za-z0-9=&._%-]{1,200}$/.test(s)) ? s : '';
+const respaldoExterno = require('./runtime/respaldoExterno');
+
+/**
+ * Papelera de adjuntos: en lugar de borrar un archivo, se mueve a /data/respaldos/papelera
+ * con la fecha delante. Se conserva tantos días como los respaldos (BACKUP_DAYS) y luego se borra.
+ * Así un archivo borrado por error se puede recuperar.
+ */
+function aPapelera(datos, ruta) {
+  const dir = path.join(datos, 'respaldos', 'papelera');
+  fs.mkdirSync(dir, { recursive: true });
+  const fecha = new Date().toLocaleDateString('en-CA', { timeZone: 'America/La_Paz' });
+  const destino = path.join(dir, fecha + '__' + path.basename(ruta));
+  try { fs.renameSync(ruta, destino); } catch (e) {
+    if (e.code === 'ENOENT') return false;
+    fs.copyFileSync(ruta, destino); fs.unlinkSync(ruta);
+  }
+  return true;
+}
 const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex');
 const seguro = CFG.url.startsWith('https://');
 
@@ -424,7 +442,7 @@ var k=0,iv=setInterval(function(){if(ini()||++k>20)clearInterval(iv)},400);w.app
   app.post('/adjuntos/:id/quitar', exigirSesion('api'), express.json({ limit: '10kb' }), (req, res) => {
     if (req.headers['x-myway'] !== '1') return res.status(403).json({ ok: false, error: 'Solicitud no permitida.' });
     const r = entorno.api(req.usuario, 'eliminarAdjunto', { id: req.params.id });
-    if (r.ok && r.data.archivo) { try { fs.unlinkSync(path.join(dirAdjuntos, path.basename(r.data.archivo))); } catch (e) {} }
+    if (r.ok && r.data.archivo) { try { aPapelera(op.datos, path.join(dirAdjuntos, path.basename(r.data.archivo))); } catch (e) { console.error('Papelera:', e.message); } }
     res.json(r.ok ? { ok: true, data: { quitado: true } } : r);
   });
 
@@ -447,7 +465,7 @@ var k=0,iv=setInterval(function(){if(ini()||++k>20)clearInterval(iv)},400);w.app
     limpiarAdjuntosProyecto(email, q) {
       const r = entorno.api(email, 'limpiarAdjuntosProyecto', q);
       if (!r.ok) throw new Error(r.error);
-      r.data.archivos.forEach(f => { try { fs.unlinkSync(path.join(dirAdjuntos, path.basename(f))); } catch (e) { /* ya no estaba */ } });
+      r.data.archivos.forEach(f => { try { aPapelera(op.datos, path.join(dirAdjuntos, path.basename(f))); } catch (e) { /* ya no estaba */ } });
       return { quitados: r.data.quitados };
     },
     /** Enlace de un solo uso para crear o restablecer la contraseña de un usuario (solo administradores). */
@@ -515,7 +533,11 @@ var k=0,iv=setInterval(function(){if(ini()||++k>20)clearInterval(iv)},400);w.app
   app.get('/mcp/:llave', (req, res) => res.status(405).set('Allow', 'POST').json({ error: 'Usa POST (Streamable HTTP).' }));
   app.delete('/mcp/:llave', (req, res) => res.status(405).set('Allow', 'POST').end());
 
-  app.get('/salud', (req, res) => res.json({ ok: true, servicio: 'myway', version: VERSION }));
+  app.get('/salud', (req, res) => {
+    let externo = null;
+    try { const e = JSON.parse(ctx.almacen.getProp('RESPALDO_EXTERNO') || 'null'); if (e) externo = { fecha: e.fecha, ok: e.ok }; } catch (e) { /* sin dato */ }
+    res.json({ ok: true, servicio: 'myway', version: VERSION, respaldoExterno: respaldoExterno.configDesdeEntorno() ? (externo || 'pendiente') : 'no configurado' });
+  });
   app.use((req, res) => res.status(404).type('text/plain').send('No encontrado.'));
   return app;
 }
@@ -571,16 +593,35 @@ function limpiarAdjuntos(ctx) {
   let n = 0;
   fs.readdirSync(dir).forEach(f => {
     const ruta = path.join(dir, f);
-    if (!vigentes.has(f) && fs.statSync(ruta).mtimeMs < limite) { fs.unlinkSync(ruta); n++; }
+    if (!vigentes.has(f) && fs.statSync(ruta).mtimeMs < limite) { aPapelera(ctx.op.datos, ruta); n++; }
   });
   return n;
 }
 
 function respaldar(ctx, fecha) {
   const dir = path.join(ctx.op.datos, 'respaldos');
-  ctx.almacen.respaldar(path.join(dir, `myway-${fecha}.db`));
-  const archivos = fs.readdirSync(dir).filter(f => /^myway-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort();
-  archivos.slice(0, Math.max(0, archivos.length - ctx.op.diasRespaldo)).forEach(f => fs.unlinkSync(path.join(dir, f)));
+  const archivoDb = path.join(dir, `myway-${fecha}.db`);
+  ctx.almacen.respaldar(archivoDb);
+  // Copia externa cifrada (si está configurada): no bloquea a la app
+  if (respaldoExterno.configDesdeEntorno()) respaldoExterno.respaldarExterno(ctx, fecha, archivoDb).catch(e => console.error('Respaldo externo:', e.message));
+  // Fotos de perfil del día (la base ya quedó como .db)
+  respaldoExterno.crearLocal({ datos: ctx.op.datos, destino: path.join(dir, `fotos-${fecha}.tar.gz`) }).catch(e => console.error('Respaldo de fotos:', e.message));
+  podarRespaldos(ctx, fecha);
+}
+
+/** Conserva solo los últimos BACKUP_DAYS días de base, fotos y papelera. */
+function podarRespaldos(ctx, fecha) {
+  const dir = path.join(ctx.op.datos, 'respaldos');
+  const dias = ctx.op.diasRespaldo;
+  [/^myway-\d{4}-\d{2}-\d{2}\.db$/, /^fotos-\d{4}-\d{2}-\d{2}\.tar\.gz$/].forEach(re => {
+    const archivos = fs.readdirSync(dir).filter(f => re.test(f)).sort();
+    archivos.slice(0, Math.max(0, archivos.length - dias)).forEach(f => fs.unlinkSync(path.join(dir, f)));
+  });
+  const pap = path.join(dir, 'papelera');
+  if (!fs.existsSync(pap)) return;
+  const limite = new Date(fecha + 'T12:00:00Z'); limite.setUTCDate(limite.getUTCDate() - dias);
+  const corte = limite.toISOString().substring(0, 10);
+  fs.readdirSync(pap).forEach(f => { const m = f.match(/^(\d{4}-\d{2}-\d{2})__/); if (m && m[1] < corte) fs.unlinkSync(path.join(pap, f)); });
 }
 
 // ------------------------------------------------------------ inicio
@@ -593,4 +634,4 @@ if (require.main === module) {
   process.on('SIGTERM', cerrar); process.on('SIGINT', cerrar);
 }
 
-module.exports = { iniciar, crearApp, tareasPendientes, guardarClave, limpiarAdjuntos, enviarResumenes };
+module.exports = { iniciar, crearApp, tareasPendientes, guardarClave, limpiarAdjuntos, enviarResumenes, respaldar, podarRespaldos };

@@ -1,6 +1,6 @@
 {
   "name": "myway",
-  "version": "3.15.0",
+  "version": "3.16.0",
   "description": "MyWay - seguimiento de proyectos",
   "main": "server.js",
   "directories": {
@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node test/servidor.test.js && node test/conector.test.js && node test/telegram.test.js && node test/historico.test.js"
+    "test": "node test/servidor.test.js && node test/conector.test.js && node test/telegram.test.js && node test/historico.test.js && node test/respaldo.test.js"
   },
   "license": "ISC",
   "dependencies": {
