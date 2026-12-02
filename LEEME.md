@@ -187,3 +187,7 @@ Revisión de la experiencia tras las funciones nuevas:
 
 ## Días de atraso en Scrum (v3.16.1)
 - El dashboard Scrum muestra en «Fin estimado» los días hábiles de atraso (o de adelanto) frente al fin comprometido de la línea base, igual que en Tradicional. Usa el pronóstico con 85% de probabilidad cuando hay al menos 2 sprints cerrados; si no, la proyección simple; si aún no hay datos, indica cuántos sprints faltan para estimar.
+
+## Proyección más prudente (v3.16.2)
+- Si el proyecto va atrasado frente al plan, el fin proyectado usa el ritmo más lento entre el reciente (últimos 10 días hábiles) y el de todo el proyecto. Antes se promediaban, y una carga histórica o un día fuerte podían hacer que un proyecto atrasado apareciera "terminando antes".
+- Si va detrás del plan pero la proyección da a tiempo, ya no se muestra en verde: dice «llega justo al ritmo actual, pero va atrasado frente al plan».

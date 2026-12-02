@@ -58,8 +58,10 @@
         : (pr.suficiente === false ? 'pronóstico con ' + (2 - pr.sprintsCerrados) + ' sprint(s) cerrado(s) más' : 'comprometido ' + f(d.fechaFinLB));
       // Días de atraso como número, igual que en Tradicional
       const at = d.diasAtrasoEstimado;
+      const detras = i.planPct - i.realPct > 0.0001;
       const finSub2 = at == null ? finSub : (at > 0 ? '<span style="color:var(--rojo)">+' + at + ' días hábiles</span> sobre el ' + f(d.fechaFinComprometida)
-        : (at < 0 ? '<span style="color:var(--verde)">' + (-at) + ' días hábiles antes</span> del ' + f(d.fechaFinComprometida) : 'a tiempo · ' + f(d.fechaFinComprometida))) +
+        : (detras ? '<span style="color:var(--amarillo)">llega justo al ritmo actual, pero va atrasado frente al plan</span> · ' + f(d.fechaFinComprometida)
+        : (at < 0 ? '<span style="color:var(--verde)">' + (-at) + ' días hábiles antes</span> del ' + f(d.fechaFinComprometida) : 'a tiempo · ' + f(d.fechaFinComprometida)))) +
         (pr.suficiente && pr.fecha85 ? '<div class="small muted">pronóstico con 85% de probabilidad</div>' : '');
       body.innerHTML = A.avisoHistorico(d) +
         '<div class="diag ' + dg.nivel + '"><div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><h2>' + esc(dg.titulo) + '</h2>' +

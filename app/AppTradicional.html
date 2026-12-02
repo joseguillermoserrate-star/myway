@@ -480,7 +480,8 @@
         '<div class="kpis">' +
           kpi('Avance real', pct(i.realPct), 'plan ' + pct(i.planPct)) +
           kpi('Fin proyectado', d.fechaFinProyectada ? f(d.fechaFinProyectada) : '—',
-            atraso == null ? 'comprometido ' + f(d.fechaFinLB) : atraso > 0 ? '<span style="color:var(--rojo)">+' + atraso + ' días hábiles</span>' : 'a tiempo') +
+            atraso == null ? 'comprometido ' + f(d.fechaFinLB) : atraso > 0 ? '<span style="color:var(--rojo)">+' + atraso + ' días hábiles</span>'
+              : (d.indicadores && d.indicadores.planPct - d.indicadores.realPct > 0.0001 ? '<span style="color:var(--amarillo)">llega justo al ritmo actual, pero va atrasado frente al plan</span>' : 'a tiempo')) +
           kpi('Actividades atrasadas', String(d.conteo.atrasadas), d.conteo.finalizadas + ' de ' + d.conteo.actividades + ' terminadas' +
             (d.incidenciasAbiertas ? ' · ' + d.incidenciasAbiertas + ' incidencia(s) abierta(s)' : '')) +
           (d.costos && !d.costos.sinPresupuesto ? kpi('Costo estimado al terminar', d.costos.moneda + ' ' + miles(d.costos.eac),
