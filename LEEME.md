@@ -144,3 +144,8 @@ Revisión de la experiencia tras las funciones nuevas:
 - **Daily en un paso:** desde «Mi día», con lo que la persona dijo que haría ya precargado.
 - «Mi día» marca las actividades vencidas y por vencer.
 - El botón «Entrar con Google» solo aparece si están configurados el ID y el secreto.
+
+## Menos correos (v3.14.1)
+- Corrige el resumen duplicado: durante un redespliegue convivían dos procesos y ambos enviaban. Ahora cada tarea programada y cada resumen por persona se reclaman con una marca atómica en la base: solo uno los envía.
+- El resumen diario ahora incluye el daily pendiente. Para quien recibe el resumen ya no salen correos sueltos de «Daily pendiente» ni de «Acuerdos por cumplir» (los avisos al grupo de Telegram o Google Chat siguen igual).
+- Resultado: como máximo un correo al día por persona (más el aviso al Scrum Master de quién no registró el daily, solo si el proyecto no tiene grupo de chat).

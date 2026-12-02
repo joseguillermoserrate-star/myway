@@ -83,6 +83,11 @@ function avisosCambiar(token, tipo, activo) {
 
 
 // ============================================================ resumen diario
+/** ¿Esta persona recibe el resumen diario? Si lo recibe, no se le mandan correos sueltos de daily ni acuerdos. */
+function recibeResumen_(email) {
+  return ajuste_('avisos.resumenDiario') !== false && avisoActivo_(email, 'RESUMEN_DIARIO') && !Auth.ausente(String(email).toLowerCase(), hoy_());
+}
+
 /** Personas que reciben el resumen hoy: activas y no ausentes. */
 function usuariosResumen_() {
   Db._reset();
@@ -98,7 +103,7 @@ function resumenDiarioDe_() {
   const yo = Auth.email();
   if (!yo || !avisoActivo_(yo, 'RESUMEN_DIARIO')) return 0;
   const p = apiMisPendientes_();
-  const sc = p.scrum || { acuerdos: [], borradores: [], historias: [] };
+  const sc = p.scrum || { daily: [], acuerdos: [], borradores: [], historias: [] };
   const base = urlApp_();
   const ir = function (pid, tab) { return base ? base + '/?p=' + encodeURIComponent(pid) + '&tab=' + encodeURIComponent(tab) : ''; };
   const e = function (v) { return String(v == null ? '' : v).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
@@ -108,6 +113,9 @@ function resumenDiarioDe_() {
       (url ? '<a href="' + e(url) + '" style="background:#1f3a5f;color:#fff;text-decoration:none;padding:7px 12px;border-radius:8px;font-size:13px">' + e(boton) + '</a>' : '') + '</td></tr>';
   };
   const filas = [];
+  (sc.daily || []).forEach(function (x) {
+    filas.push(fila('Registrar tu daily', e(x.proyecto) + ' · ' + e(x.sprint) + ' · toma un minuto', ir(x.proyectoId, 'daily'), 'Registrar'));
+  });
   p.actividades.forEach(function (a) {
     const estado = a.vencida ? '<span style="color:#dc2626">venció el ' + fechaTxt_(a.fin) + '</span>'
       : a.porVencer ? '<span style="color:#d97706">vence el ' + fechaTxt_(a.fin) + '</span>'

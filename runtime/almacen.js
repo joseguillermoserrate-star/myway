@@ -28,6 +28,7 @@ class Almacen {
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = NORMAL;
+      PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS hojas (nombre TEXT NOT NULL, fila INTEGER NOT NULL, datos TEXT NOT NULL, PRIMARY KEY (nombre, fila));
       CREATE TABLE IF NOT EXISTS hojas_lista (nombre TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS propiedades (clave TEXT PRIMARY KEY, valor TEXT);
@@ -103,6 +104,14 @@ class Almacen {
   // ---------------------------------------------------------- propiedades
   getProp(k) { const r = this.db.prepare('SELECT valor FROM propiedades WHERE clave = ?').get(k); return r ? r.valor : null; }
   setProp(k, v) { this.db.prepare('INSERT INTO propiedades (clave, valor) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor').run(k, String(v)); }
+  /**
+   * Toma la marca clave=valor solo si nadie la tomó antes con ese valor. Es atómico en SQLite,
+   * así que aunque corran dos procesos a la vez (por ejemplo durante un redespliegue) solo uno gana.
+   */
+  reclamar(k, v) {
+    const r = this.db.prepare('INSERT INTO propiedades (clave, valor) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor WHERE propiedades.valor IS NOT excluded.valor').run(k, String(v));
+    return Number(r.changes) > 0;
+  }
   delProp(k) { this.db.prepare('DELETE FROM propiedades WHERE clave = ?').run(k); }
 
   /** Copia de seguridad consistente del archivo de base de datos. */

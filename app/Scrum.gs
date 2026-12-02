@@ -1721,7 +1721,8 @@ function recordatorioDaily() {
   Db._reset();
   const url = urlApp_();
   faltantesDaily_().forEach(function (x) {
-    x.faltan.forEach(function (e) {
+    // Quien recibe el resumen diario ya tiene ahí su daily pendiente: no se le manda otro correo
+    x.faltan.filter(function (e) { return !recibeResumen_(e); }).forEach(function (e) {
       enviarCorreo_('DAILY_RECORDATORIO', [e], 'Daily pendiente · ' + x.proyecto.nombre,
         '<p>Hola ' + nombreUsuario_(e) + ',</p><p>Aún no registraste tu daily de hoy en <b>' + x.proyecto.nombre + '</b>. Toma un minuto: qué hiciste, qué harás y si tienes algún impedimento.</p>' +
         (url ? '<p><a href="' + url + '">Abrir el sistema</a></p>' : ''));
@@ -1772,7 +1773,8 @@ function avisoAcuerdos() {
     if (!enviado) {
       const porPersona = {};
       lista.forEach(function (a) { const e = String(a.responsableEmail).toLowerCase(); (porPersona[e] = porPersona[e] || []).push(a); });
-      Object.keys(porPersona).forEach(function (e) {
+      // Quien recibe el resumen diario ya tiene ahí sus acuerdos: no se le manda otro correo
+      Object.keys(porPersona).filter(function (e) { return !recibeResumen_(e); }).forEach(function (e) {
         enviarCorreo_('ACUERDOS', [e], 'Acuerdos por cumplir · ' + p.nombre, '<p>Hola ' + nombreUsuario_(e) + ',</p><p>Tienes acuerdos pendientes en <b>' + p.nombre + '</b>:</p><ul>' +
           porPersona[e].map(function (a) { return '<li>' + a.descripcion + ' (hasta el ' + fechaTxt_(a.fechaLimite) + (a.fechaLimite < hoy ? ', vencido' : '') + ')</li>'; }).join('') + '</ul>');
       });

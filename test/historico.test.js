@@ -158,10 +158,18 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   // =========================================================== Aviso de acuerdos
   await api('saveEvento', { proyectoId: pr2.id, tipo: 'PLANNING', fecha: hoy, sprintIds: gen[0].id, asistentes: ADMIN,
     acuerdos: [{ descripcion: 'Pedir accesos al banco', responsableEmail: ADMIN, fechaLimite: hoy }] });
+  await api('saveAjustes', { valores: { 'avisos.resumenDiario': false } });
   const avisados = ctx.entorno.ejecutar('', a => a.avisoAcuerdos());
   assert.equal(avisados, 1);
   assert(correos.some(c => /Acuerdos por cumplir/.test(c.subject || c.asunto || JSON.stringify(c)))); ok('el aviso de acuerdos sale (por correo si no hay chat)');
   assert.equal(ctx.entorno.ejecutar('', a => a.avisoAcuerdos()), 0); ok('cada acuerdo se avisa una vez por día');
+  await api('saveAjustes', { valores: { 'avisos.resumenDiario': true } });
+  await api('saveEvento', { proyectoId: pr2.id, tipo: 'PLANNING', fecha: hoy, sprintIds: gen[0].id, asistentes: ADMIN,
+    acuerdos: [{ descripcion: 'Revisar contrato con el banco', responsableEmail: ADMIN, fechaLimite: hoy }] });
+  const sinSuelto = correos.length;
+  assert.equal(ctx.entorno.ejecutar('', a => a.avisoAcuerdos()), 1);
+  assert(!correos.slice(sinSuelto).some(c => /Acuerdos por cumplir/.test(JSON.stringify(c)))); ok('con el resumen diario activo, los acuerdos no llegan en un correo aparte');
+  await api('saveAjustes', { valores: { 'avisos.resumenDiario': false } });
 
   // =========================================================== Correcciones: daily del SM, días hábiles, días restantes
   const pc = await proyecto({ tipo: 'SCRUM', nombre: 'Correcciones', fechaInicio: dia(-2), fechaFinPlan: dia(40), duracionSprintDias: 10, diasHabiles: '7,1,2,3,4,5,6,on' });
@@ -175,6 +183,11 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   const antes = correos.length;
   ctx.entorno.ejecutar('', a => a.recordatorioDaily());
   assert(correos.slice(antes).some(c => JSON.stringify(c).includes(DEV) && /Daily pendiente/.test(JSON.stringify(c)))); ok('el Scrum Master recibe el recordatorio del daily');
+  await api('saveAjustes', { valores: { 'avisos.resumenDiario': true } });
+  const antesD = correos.length;
+  ctx.entorno.ejecutar('', a => a.recordatorioDaily());
+  assert(!correos.slice(antesD).some(c => /Daily pendiente/.test(JSON.stringify(c)))); ok('con el resumen diario activo, el daily pendiente no llega en un correo aparte');
+  await api('saveAjustes', { valores: { 'avisos.resumenDiario': false } });
   const tabC = await api('getTablero', { proyectoId: pc.id });
   const dashC = await api('getDashboardScrum', { proyectoId: pc.id });
   assert.equal(tabC.sprint.diasRestantes, dashC.sprintActual.diasRestantes, tabC.sprint.diasRestantes + ' vs ' + dashC.sprintActual.diasRestantes); ok('tablero y dashboard muestran los mismos días restantes');
@@ -331,6 +344,7 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
     assert(mp.scrum.daily.every(x => typeof x.ultimoHare === 'string')); ok('el daily rápido trae lo que la persona dijo que haría');
   }
   // ---- Resumen diario con enlaces directos
+  await api('saveAjustes', { valores: { 'avisos.resumenDiario': true } });
   {
     const antesR = correos.length;
     const { enviarResumenes } = require('../server');
@@ -340,6 +354,9 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
     assert(resumenes.every(c => (JSON.stringify(c).match(/Tu día en MyWay/g) || []).length === 1)); ok('un solo correo por persona');
     if (resumenes.length) assert(/\/\?p=PRY-\d+&tab=/.test(JSON.stringify(resumenes[0]).replace(/\\u0026|&amp;/g, '&'))); ok('el resumen trae enlaces directos al proyecto y la sección');
     assert.equal(enviarResumenes(ctx, '2026-12-05'), 0); ok('el sábado no se envía resumen');
+    const otraVez = correos.length;
+    assert.equal(enviarResumenes(ctx, '2026-12-02'), 0); assert.equal(correos.length, otraVez); ok('el mismo día no se repite el resumen (aunque corra dos veces)');
+    assert.equal(ctx.almacen.reclamar('X_PRUEBA', 'a'), true); assert.equal(ctx.almacen.reclamar('X_PRUEBA', 'a'), false); assert.equal(ctx.almacen.reclamar('X_PRUEBA', 'b'), true); ok('la marca de tarea solo la toma un proceso');
     const desdeIngreso = await web('/?p=PRY-0001&tab=avance', { redirect: 'manual' });
     const ck = cookie; cookie = '';
     const sinSesion = await web('/?p=PRY-0001&tab=avance', { redirect: 'manual' });
