@@ -192,7 +192,12 @@ function curvaComun_(p, cal, itemsVig, itemsOrig, eventos, ultimaFechaReporte, v
     const ritmoReciente = (vReal.acum - Calc.valorEn(real, hace10).acum) / Math.max(1, Calc.contarHabiles(hace10, corte, cal) - 1);
     // El ritmo de los últimos días es ruidoso (un solo día fuerte adelanta mucho el fin): se promedia con el ritmo de todo el proyecto
     const ritmoGlobal = vReal.acum / diasTrans;
-    const ritmo = ritmoReciente > 0 && ritmoGlobal > 0 ? (ritmoReciente + ritmoGlobal) / 2 : (ritmoReciente > 0 ? ritmoReciente : ritmoGlobal);
+    // Si ya va atrasado frente al plan, no se proyecta con un ritmo más optimista que el más lento de los dos
+    // (una carga histórica o un día fuerte no debe hacer que un proyecto atrasado "termine antes")
+    const atrasado = planPct - realPct > 0.0001;
+    const ritmo = ritmoReciente > 0 && ritmoGlobal > 0
+      ? (atrasado ? Math.min(ritmoReciente, ritmoGlobal) : (ritmoReciente + ritmoGlobal) / 2)
+      : (ritmoReciente > 0 ? ritmoReciente : ritmoGlobal);
     finProyectado = Calc.proyectarFin(corte, restante, ritmo, cal);
   }
   const finLB = itemsVig.reduce(function (m, it) { return it.fin > m ? it.fin : m; }, '');
@@ -1057,7 +1062,7 @@ function diagnosticoTradicional_(c, fases, porFase, pareto, focos) {
   let fin = '';
   if (c.fechaFinProyectada && c.diasAtrasoProyectado != null) {
     fin = c.diasAtrasoProyectado > 0 ? 'Al ritmo actual terminaría ' + c.diasAtrasoProyectado + ' día(s) hábil(es) después de lo comprometido.'
-      : 'Al ritmo actual llega a tiempo.';
+      : (puntos > 0 ? 'Al ritmo actual llegaría justo a la fecha, sin margen: va detrás del plan.' : 'Al ritmo actual llega a tiempo.');
   }
   if (i.semaforo === 'verde') {
     return { nivel: 'verde', titulo: 'Va en plan: ' + pctTxt(i.realPct) + ' de avance real frente a ' + pctTxt(i.planPct) + ' planificado.', detalle: fin };
