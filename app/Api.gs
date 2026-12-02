@@ -16,6 +16,7 @@ const ACCIONES = {
   quitarMiembro: apiQuitarMiembro_,
   listUsuarios: apiListUsuarios_,
   saveUsuario: apiSaveUsuario_,
+  eliminarUsuario: apiEliminarUsuario_,
   listFeriados: apiListFeriados_,
   saveFeriado: apiSaveFeriado_,
   generarFeriados: apiGenerarFeriados_,
@@ -385,6 +386,52 @@ function apiSaveUsuario_(p) {
   return Db.tx(function (tx) {
     if (Db.get('Usuarios', email)) return tx.update('Usuarios', email, datos);
     return tx.insert('Usuarios', Object.assign({ email: email }, datos));
+  });
+}
+
+/** Tablas personales de un usuario: se borran con él. Lo demás es historial y lo protege. */
+const TABLAS_PERSONALES_USUARIO = ['Usuarios', 'LlavesConector', 'AvisosCorreo'];
+
+/** Cuenta en qué registros de la app aparece el correo (coincidencia exacta, sin distinguir mayúsculas). */
+function referenciasUsuario_(email) {
+  const esc_ = email.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp('(^|[^a-z0-9._%+-])' + esc_ + '($|[^a-z0-9._%+-])');
+  const tablas = [];
+  let total = 0;
+  Object.keys(SCHEMA).forEach(function (t) {
+    if (TABLAS_PERSONALES_USUARIO.indexOf(t) >= 0) return;
+    // En Auditoria, el alta o cambio de la propia cuenta (tabla Usuarios) no cuenta como historial
+    const n = Db.all(t).filter(function (r) {
+      if (t === 'Auditoria' && r.tabla === 'Usuarios') return false;
+      return re.test(JSON.stringify(r).toLowerCase());
+    }).length;
+    if (n) { tablas.push(t); total += n; }
+  });
+  return { total: total, tablas: tablas };
+}
+
+/**
+ * Elimina a un usuario. Por defecto solo si no tiene historial en la app.
+ * Con forzar: true el administrador confirma borrarlo igual; sus registros se conservan
+ * con su correo (aparecerá como persona eliminada).
+ */
+function apiEliminarUsuario_(p) {
+  Auth.requireAdmin();
+  const email = Validar.correo(requerido_(p.email, 'Correo'), 'Correo').toLowerCase();
+  if (email === String(Auth.email()).toLowerCase()) throw new Error('No puedes eliminarte a ti mismo.');
+  if (!Db.get('Usuarios', email)) throw new Error('Usuario no encontrado.');
+  const refs = referenciasUsuario_(email);
+  if (p.soloRevisar === true) return { email: email, referencias: refs.total, tablas: refs.tablas };
+  if (refs.total && p.forzar !== true) {
+    throw new Error('No se puede eliminar: aparece en ' + refs.total + ' registro(s) (' + refs.tablas.join(', ') +
+      '). Desactívalo, o confirma que quieres eliminarlo de todos modos.');
+  }
+  return Db.tx(function (tx) {
+    TABLAS_PERSONALES_USUARIO.forEach(function (t) {
+      Db.all(t).filter(function (r) { return String(r.email || '').toLowerCase() === email; })
+        .forEach(function (r) { tx.remove(t, r[SCHEMA[t].key]); });
+    });
+    return { eliminado: email, referencias: refs.total };
   });
 }
 

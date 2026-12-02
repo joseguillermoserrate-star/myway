@@ -163,6 +163,13 @@ function cliente(base) {
   ok('ADMIN_RESET restablece una sola vez');
   ({ ctx, s, base } = await arrancar());
 
+  // eliminar un usuario borra sus llaves del conector: la dirección deja de funcionar
+  const c4 = cliente(base); await c4.form('/ingresar', { email: ADMIN, clave: CLAVE });
+  assert((await c4.api('eliminarUsuario', { email: 'dev@empresa.com', forzar: true })).ok);
+  const tras = await herramienta(llaveDev, 'listar_proyectos', {}).catch(() => ({ error: true, texto: '' }));
+  assert(tras.error, 'la llave sigue activa: ' + JSON.stringify(tras).substring(0, 200));
+  ok('al eliminar un usuario, su llave del conector deja de funcionar');
+
   // salir
   const c3 = cliente(base); await c3.form('/ingresar', { email: ADMIN, clave: CLAVE }); await c3('/salir');
   assert.equal((await c3.api('bootstrap')).ok, false); ok('salir cierra la sesión');

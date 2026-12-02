@@ -11,7 +11,7 @@
 
 const APP = {
   NOMBRE: 'MyWay',
-  VERSION: '3.12.0',
+  VERSION: '3.13.0',
   TZ: 'America/La_Paz',
   PROP_SPREADSHEET_ID: 'SPREADSHEET_ID',
   CACHE_SEG: 300, // 5 min para catálogos

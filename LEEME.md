@@ -129,3 +129,10 @@ Revisión de la experiencia tras las funciones nuevas:
 - El logo de MyWay aparece en la barra superior, en la pantalla de ingreso, como favicon, ícono para celular (se puede «instalar» en la pantalla de inicio) y en la pantalla de carga.
 - Pantalla de carga: la cinta del logo se dibuja de izquierda a derecha mientras se abre la app. Durante el uso, la barra fina de carga tiene los colores del logo.
 - Imágenes en `app/img/` (logo-completo, marca, íconos de 32/180/192/512 px). Son públicas a propósito, para que se vean antes de iniciar sesión; solo se sirven las de una lista fija.
+
+## Eliminar usuarios (v3.13.0, solo administradores)
+- En Ajustes → Usuarios, el botón «Eliminar» revisa primero si la persona tiene historial (proyectos, avances, tareas, registros de auditoría).
+- Sin historial: se elimina sin más, previa confirmación.
+- Con historial: la app avisa dónde aparece y ofrece eliminar de todos modos. Sus registros se conservan con su correo. Se recomienda desactivar en su lugar.
+- Siempre se bloquea eliminarse a uno mismo.
+- Se borran sus llaves del conector (dejan de funcionar al instante) y sus preferencias de avisos. Sus credenciales de acceso quedan en la base, pero no sirven sin una cuenta activa en la app.
