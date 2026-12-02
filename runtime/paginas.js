@@ -28,10 +28,10 @@ function marco(titulo, cuerpo) {
 </style></head><body><main class="caja"><img class="logo" src="/img/logo-completo.png" width="220" height="185" alt="MyWay · Gestión de proyectos">${cuerpo}</main></body></html>`;
 }
 
-function ingresar({ error, email, google, aviso }) {
+function ingresar({ error, email, google, aviso, sig }) {
   return marco('Ingresar', `
     ${error ? `<div class="error">${esc(error)}</div>` : ''}${aviso ? `<div class="ok">${esc(aviso)}</div>` : ''}
-    <form method="post" action="/ingresar" autocomplete="on">
+    <form method="post" action="/ingresar" autocomplete="on">${sig ? `<input type="hidden" name="sig" value="${esc(sig)}">` : ''}
       <label for="email">Correo</label><input id="email" name="email" type="email" required autofocus value="${esc(email)}" autocomplete="username">
       <label for="clave">Contraseña</label><input id="clave" name="clave" type="password" required autocomplete="current-password">
       <button type="submit">Ingresar</button>

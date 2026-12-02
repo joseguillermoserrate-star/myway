@@ -136,3 +136,11 @@ Revisión de la experiencia tras las funciones nuevas:
 - Con historial: la app avisa dónde aparece y ofrece eliminar de todos modos. Sus registros se conservan con su correo. Se recomienda desactivar en su lugar.
 - Siempre se bloquea eliminarse a uno mismo.
 - Se borran sus llaves del conector (dejan de funcionar al instante) y sus preferencias de avisos. Sus credenciales de acceso quedan en la base, pero no sirven sin una cuenta activa en la app.
+
+## Usabilidad: resumen diario, vista simple y daily rápido (v3.14.0)
+- **Resumen diario por correo:** de lunes a viernes (hora en Ajustes → Parámetros → Avisos, 8:00 por defecto). Un solo correo por persona, solo si tiene pendientes: actividades vencidas, por vencer (2 días hábiles), atrasadas o sin reportar; historias vencidas; acuerdos; aprobaciones; incidencias y riesgos. Cada fila trae un botón que abre el proyecto en la sección exacta. Cada persona puede apagarlo desde el pie del correo; el administrador puede apagarlo para todos. No se envía a quien está ausente.
+- **Enlaces directos:** `/?p=PRY-0001&tab=avance` abre el proyecto en esa pestaña. Si no hay sesión, después de ingresar lleva al mismo lugar. Solo se aceptan destinos internos.
+- **Vista simple según el rol:** quien solo ejecuta y reporta (por ejemplo, rol Equipo o Stakeholder) ve las pestañas que usa. Lo demás está en «Más → Ver todas las secciones».
+- **Daily en un paso:** desde «Mi día», con lo que la persona dijo que haría ya precargado.
+- «Mi día» marca las actividades vencidas y por vencer.
+- El botón «Entrar con Google» solo aparece si están configurados el ID y el secreto.

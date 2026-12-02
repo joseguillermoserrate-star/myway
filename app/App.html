@@ -404,7 +404,17 @@
         return '<button' + (primario ? ' class="primary"' : '') + ' data-go="proyecto" data-p=\'' + esc(JSON.stringify({ id: pid, tab: tab })) + '\'>' + txt + '</button>';
       };
       const filaScrum = sc.daily.map(function (x) {
-          return '<div class="pend"><div><b>Registrar tu daily</b> · ' + esc(x.proyecto) + '<div class="small muted">' + esc(x.sprint) + ' · toma un minuto</div></div><div></div><div></div>' + irA(x.proyectoId, 'daily', 'Registrar', true) + '</div>';
+          return '<div class="pend-daily" data-daily="' + esc(x.proyectoId) + '"><div class="pend" style="border:0"><div><b>Registrar tu daily</b> · ' + esc(x.proyecto) +
+            '<div class="small muted">' + esc(x.sprint) + ' · toma un minuto</div></div><div></div><div></div><button class="primary" data-abrir-daily>Registrar aquí</button></div>' +
+            '<form class="daily-rapido" hidden>' +
+              '<label>¿Qué hiciste?</label><textarea name="hice" rows="2" maxlength="1000" placeholder="Lo que avanzaste desde el último daily">' + esc(x.ultimoHare) + '</textarea>' +
+              (x.ultimoHare ? '<div class="hint">Precargado con lo que dijiste que harías. Corrígelo si cambió.</div>' : '') +
+              '<label>¿Qué harás hoy?</label><textarea name="hare" rows="2" maxlength="1000"></textarea>' +
+              '<label class="check"><input type="checkbox" name="tieneImpedimento"> Tengo un impedimento</label>' +
+              '<textarea name="impedimento" rows="2" maxlength="1000" placeholder="¿Qué te bloquea?" hidden></textarea>' +
+              '<div class="btn-row" style="margin-top:8px"><button type="submit" class="primary">Guardar daily</button>' +
+              '<button type="button" data-go="proyecto" data-p=\'' + esc(JSON.stringify({ id: x.proyectoId, tab: 'daily' })) + '\'>Abrir el daily completo (con tareas)</button></div>' +
+            '</form></div>';
         }).join('') + sc.historias.map(function (h) {
           return '<div class="pend"><div><b>' + esc(h.titulo) + '</b><div class="small muted">' + esc(h.proyecto) + ' · ' + esc(h.estado) + ' · ' +
             (h.vencida ? '<span style="color:var(--rojo)">comprometida al ' + fmtFecha(h.fechaFinPlan) + '</span>' : 'vence hoy') + '</div></div><div></div><div></div>' + irA(h.proyectoId, 'tablero', 'Ver tablero') + '</div>';
@@ -432,7 +442,9 @@
         }).join('') +
         p.actividades.map(function (a) {
           return '<div class="pend" data-act="' + esc(a.id) + '"><div><b>' + esc(a.nombre) + '</b>' +
-            '<div class="small muted">' + esc(a.proyecto) + ' · ' + (a.atrasada ? '<span style="color:var(--amarillo)">debería ir en ' + Math.round(a.esperado * 100) + '%</span>'
+            '<div class="small muted">' + esc(a.proyecto) + ' · ' + (a.vencida ? '<span style="color:var(--rojo)">venció el ' + fmtFecha(a.fin) + '</span>'
+              : a.porVencer ? '<span style="color:var(--amarillo)">vence el ' + fmtFecha(a.fin) + '</span>'
+              : a.atrasada ? '<span style="color:var(--amarillo)">debería ir en ' + Math.round(a.esperado * 100) + '%</span>'
               : 'sin reporte hace ' + a.diasSinReporte + ' días') + '</div></div>' +
             '<div class="pbar-wrap"><div class="pbar ' + (a.atrasada ? 'amarillo' : 'verde') + '"><span style="width:' + a.avance + '%"></span><i style="left:' + Math.min(100, a.esperado * 100) + '%"></i></div>' +
               '<div class="small">' + a.avance + '% actual</div></div>' +
@@ -441,6 +453,21 @@
         }).join('') +
         (p.total > p.actividades.length ? '<div class="small muted" style="margin-top:8px">y ' + (p.total - p.actividades.length) + ' actividad(es) más en tus proyectos.</div>' : '') +
         '</div>';
+      box.querySelectorAll('[data-daily]').forEach(function (cont) {
+        const f = cont.querySelector('form'), ab = cont.querySelector('[data-abrir-daily]');
+        ab.onclick = function () { f.hidden = !f.hidden; ab.textContent = f.hidden ? 'Registrar aquí' : 'Cerrar'; if (!f.hidden) f.querySelector('[name=hare]').focus(); };
+        const chk = f.querySelector('[name=tieneImpedimento]'), imp = f.querySelector('[name=impedimento]');
+        chk.onchange = function () { imp.hidden = !chk.checked; if (chk.checked) imp.focus(); };
+        f.onsubmit = function (e) {
+          e.preventDefault();
+          const btn = f.querySelector('[type=submit]');
+          btn.disabled = true; btn.textContent = 'Guardando…';
+          api('registrarDaily', { proyectoId: cont.getAttribute('data-daily'), hice: f.hice.value.trim(), hare: f.hare.value.trim(),
+            tieneImpedimento: chk.checked, impedimento: chk.checked ? imp.value.trim() : '' })
+            .then(function () { toast('Daily registrado', 'ok'); renderPendientes(); })
+            .catch(function (er) { err(er); btn.disabled = false; btn.textContent = 'Guardar daily'; });
+        };
+      });
       box.querySelectorAll('[data-act]').forEach(function (row) {
         const inp = row.querySelector('input'), btn = row.querySelector('button');
         const enviar = function () {
@@ -756,7 +783,20 @@
       S.ultimoTipo = d.proyecto.tipo; marcarMenu();
       const pr = d.proyecto, tipo = pr.tipo, tab = p.tab === 'resumen' ? 'dashboard' : (p.tab || 'dashboard');
       const todas = tabsDe(pr);
-      const tabs = todas.filter(function (t) { return t[0] !== 'config' || d.permisos.gestionar; });
+      let tabs = todas.filter(function (t) { return t[0] !== 'config' || d.permisos.gestionar; });
+      // Vista simple: quien solo ejecuta y reporta ve lo que usa; lo demás queda en "Más → Ver todas las secciones"
+      const GESTION = ['PLAN_EDITAR', 'LB_CONGELAR', 'CAMBIO_APROBAR', 'SPRINT_GESTIONAR', 'AVANCE_TODOS', 'PROY_EQUIPO', 'PROY_CONFIG'];
+      const simple = !d.permisos.admin && !(d.permisos.lista || []).some(function (x) { return GESTION.indexOf(x) >= 0; });
+      if (simple) {
+        if (!S.verTodo) {
+          const OCULTAS = ['sprints', 'asignar', 'eventos', 'lineaBase', 'costos', 'cierre'];
+          tabs = tabs.filter(function (t) { return OCULTAS.indexOf(t[0]) < 0 || t[0] === tab; })
+            .map(function (t) { return t[0] === 'miembros' || t[0] === 'control' ? [t[0], t[1], true] : t; })
+            .concat([['_todo', 'Ver todas las secciones', true]]);
+        } else {
+          tabs = tabs.concat([['_simple', 'Volver a la vista simple', true]]);
+        }
+      }
       $view.innerHTML =
         crumbs([['Inicio', 'home'], ['Proyectos ' + tipoNombre(tipo), 'lista', { tipo: tipo }], [pr.nombre]]) +
         '<div class="page-head"><div><h1>' + esc(pr.nombre) + '</h1>' +
@@ -779,7 +819,11 @@
         (pr.estado === 'Cerrado' ? '<div class="card" style="margin-bottom:14px;padding:10px 16px;background:#f1f5f9">🔒 <b>Proyecto cerrado.</b> <span class="muted">Solo se puede consultar.</span></div>' : '') +
         '<div id="tabBody"></div>';
       $view.querySelectorAll('[data-tab]').forEach(function (b) {
-        b.onclick = function () { go('proyecto', { id: pr.id, tab: b.getAttribute('data-tab') }); };
+        b.onclick = function () {
+          const t = b.getAttribute('data-tab');
+          if (t === '_todo' || t === '_simple') { S.verTodo = t === '_todo'; go('proyecto', { id: pr.id, tab: tab }); return; }
+          go('proyecto', { id: pr.id, tab: t });
+        };
       });
       const bh = document.getElementById('btnHist');
       if (bh) bh.onclick = function () { modalCargaHistorica(pr); };
@@ -1234,7 +1278,14 @@
       document.getElementById('tbUser').textContent = b.usuario.nombre + (b.esAdmin ? ' · Admin' : '');
       document.getElementById('tbAdmin').style.display = b.esAdmin ? '' : 'none';
       S.bootFresco = true;
-      go('home');
+      // Enlace directo (por ejemplo desde el resumen diario): /?p=PRY-0002&tab=avance
+      let destino = null;
+      try {
+        const q = new URLSearchParams(location.search);
+        if (/^[A-Z]{3}-\d{1,6}$/.test(q.get('p') || '')) destino = { id: q.get('p'), tab: /^[A-Za-z]{2,20}$/.test(q.get('tab') || '') ? q.get('tab') : '' };
+        if (location.search) history.replaceState(null, '', location.pathname);
+      } catch (e) { /* navegador antiguo */ }
+      if (destino) { S.bootFresco = false; go('proyecto', destino); } else go('home');
     }).catch(function (e) {
       ocultarSplash();
       $view.innerHTML = '<div class="card empty"><h3>No se pudo iniciar</h3><p>' + esc(e.message) + '</p></div>';

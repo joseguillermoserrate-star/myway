@@ -1658,7 +1658,9 @@ function pendientesScrum_() {
     const yoM = Db.where('Miembros', { proyectoId: p.id }).filter(function (m) { return m.activo && String(m.email).toLowerCase() === yo; })[0];
     if (act && yoM && rolTiene_(yoM, 'DAILY') && Calc.esHabil(hoy, cal) && hoy >= inicioSprint_(act) && hoy <= finSprint_(act) && !Auth.ausente(yo, hoy) &&
       !Db.where('Daily', { proyectoId: p.id, fecha: hoy }).some(function (d) { return String(d.email).toLowerCase() === yo; })) {
-      out.daily.push({ proyectoId: p.id, proyecto: p.nombre, sprint: nombreSprint_(act) });
+      const previos = Db.where('Daily', { proyectoId: p.id }).filter(function (d) { return String(d.email).toLowerCase() === yo && d.fecha < hoy; })
+        .sort(function (a, b) { return a.fecha < b.fecha ? 1 : -1; });
+      out.daily.push({ proyectoId: p.id, proyecto: p.nombre, sprint: nombreSprint_(act), ultimoHare: previos.length ? String(previos[0].hare || '') : '' });
     }
     if (Auth.can(p.id, 'PLAN_EDITAR')) {
       const n = Db.where('Historias', { proyectoId: p.id }).filter(function (h) { return !h.aprobada; }).length;
