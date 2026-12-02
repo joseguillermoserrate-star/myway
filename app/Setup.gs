@@ -114,7 +114,7 @@ function instalarTriggers_() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (['recordatorioDaily', 'avisoDailySM'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t);
   });
-  ScriptApp.newTrigger('recordatorioDaily').timeBased().everyDays(1).atHour(Number(ajuste_('daily.horaRecordatorio')) || 11).inTimezone(APP.TZ).create();
+  ScriptApp.newTrigger('recordatorioDaily').timeBased().everyDays(1).atHour(11).inTimezone(APP.TZ).create();
   ScriptApp.newTrigger('avisoDailySM').timeBased().everyDays(1).atHour(Number(ajuste_('daily.horaAvisoSM')) || 15).inTimezone(APP.TZ).create();
 }
 

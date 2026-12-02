@@ -9,10 +9,7 @@
  */
 
 const TIPOS_AVISO = {
-  DAILY_RECORDATORIO: { nombre: 'Recordatorio de daily pendiente', detalle: 'Si aún no registraste tu daily, te lo recordamos a media jornada.' },
-  DAILY_AVISO_SM: { nombre: 'Aviso de quién no registró el daily', detalle: 'Para Scrum Master y líderes: quiénes del equipo no registraron su daily.' },
-  ACUERDOS: { nombre: 'Acuerdos por vencer', detalle: 'Los acuerdos que te tocan, cuando vencen hoy o mañana.' },
-  RESUMEN_DIARIO: { nombre: 'Resumen diario de mis pendientes', detalle: 'Un solo correo por la mañana con lo que te toca, con enlaces directos. Si no tienes nada, no llega.' }
+  RESUMEN_DIARIO: { nombre: 'Correo diario de MyWay', detalle: 'Un solo correo por la mañana con lo que te toca, con enlaces directos. Si no tienes nada, no llega.' }
 };
 
 function filaAvisos_(email, crear) {
@@ -83,18 +80,15 @@ function avisosCambiar(token, tipo, activo) {
 
 
 // ============================================================ resumen diario
-/**
- * Con el resumen diario activo, el correo es solo para el resumen (una vez al día por persona).
- * Los demás avisos (daily, acuerdos, quién falta en el daily) van solo al grupo de Telegram o Google Chat del proyecto.
- */
-function soloResumenPorCorreo_() {
-  return ajuste_('avisos.resumenDiario') !== false;
+/** Interruptor general: ¿se envían avisos por correo? (apagado = nadie recibe correos de avisos) */
+function correoAvisosActivo_() {
+  return ajuste_('avisos.correo') !== false;
 }
 
 /** Personas que reciben el resumen hoy: activas y no ausentes. */
 function usuariosResumen_() {
   Db._reset();
-  if (ajuste_('avisos.resumenDiario') === false) return [];
+  if (!correoAvisosActivo_()) return [];
   const hoy = hoy_();
   return Db.all('Usuarios').filter(function (u) { return u.activo && !Auth.ausente(String(u.email).toLowerCase(), hoy); })
     .map(function (u) { return String(u.email).toLowerCase(); });
@@ -102,7 +96,8 @@ function usuariosResumen_() {
 
 /** Arma y envía el resumen de la persona actual. Devuelve cuántos pendientes incluyó (0 = no envió nada). */
 function resumenDiarioDe_() {
-  Db._reset();
+  // Se limpia la sesión guardada: cada llamada corre como una persona distinta
+  Auth._reset(); Db._reset();
   const yo = Auth.email();
   if (!yo || !avisoActivo_(yo, 'RESUMEN_DIARIO')) return 0;
   const p = apiMisPendientes_();
