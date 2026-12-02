@@ -311,6 +311,20 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   assert((await (await web('/ingresar')).text()).includes('/img/logo-completo.png')); cookie = cookieLg; ok('favicon, manifiesto y logo en el ingreso');
   assert(pagina.includes('id="splash"') && pagina.includes('/img/marca.png')); ok('la app muestra la pantalla de carga y el logo en la barra');
 
+  // ---- Eliminar usuarios (solo administrador)
+  await api('saveUsuario', { email: 'sinhist@empresa.com', nombre: 'Sin Historial', rolGlobal: 'Usuario', activo: true });
+  const revisa = await api('eliminarUsuario', { email: 'sinhist@empresa.com', soloRevisar: true });
+  assert.equal(revisa.referencias, 0); assert((await api('listUsuarios')).some(u => u.email === 'sinhist@empresa.com')); ok('revisar a un usuario sin historial no lo borra');
+  await api('eliminarUsuario', { email: 'sinhist@empresa.com' }); ok('se elimina a un usuario sin historial');
+  await falla('eliminarUsuario', { email: 'sinhist@empresa.com' }, /no encontrado/); ok('no se elimina dos veces');
+  const conHist = await api('eliminarUsuario', { email: DEV, soloRevisar: true });
+  assert(conHist.referencias > 0 && conHist.tablas.includes('Miembros')); ok('un usuario con miembros en proyectos muestra su historial');
+  await falla('eliminarUsuario', { email: DEV }, /aparece en/); ok('no se elimina a quien tiene historial sin confirmar');
+  await falla('eliminarUsuario', { email: ADMIN }, /a ti mismo/); ok('nadie se elimina a sí mismo');
+  await api('eliminarUsuario', { email: DEV, forzar: true }); ok('el administrador puede eliminarlo confirmando, y su historial se conserva');
+  assert(!(await api('listUsuarios')).some(u => u.email === DEV)); ok('el usuario eliminado ya no aparece');
+  await api('saveUsuario', { email: DEV, nombre: 'Dev Uno', rolGlobal: 'Usuario', activo: true });
+
   // ---- Foto de perfil
   const jpg = Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF, 0xE0]), Buffer.alloc(400, 1), Buffer.from([0xFF, 0xD9])]);
   const av = (u, o = {}) => web(u, Object.assign({ method: 'POST', headers: { 'X-MyWay': '1', 'Content-Type': 'application/octet-stream' } }, o));

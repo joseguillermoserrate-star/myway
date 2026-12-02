@@ -1022,7 +1022,8 @@
             '<td>' + (u.activo ? '<span class="tag trad">Activo</span>' : '<span class="tag gris">Inactivo</span>') + '</td>' +
             '<td class="small">' + (u.ausenteDesde ? (u.ausente ? '<span class="tag" style="background:#fef3c7;color:#92400e">Ausente</span> ' : '') + fmtFecha(u.ausenteDesde) + ' → ' + (u.ausenteHasta ? fmtFecha(u.ausenteHasta) : 'sin fecha') : '—') + '</td>' +
             '<td style="text-align:right;white-space:nowrap">' + (window.MYWAY_SERVER && u.activo ? '<button class="link" data-enlace="' + esc(u.email) + '" title="Enlace para crear o restablecer su contraseña">Enlace de acceso</button> ' : '') +
-              '<button data-edit="' + esc(u.email) + '">Editar</button></td></tr>';
+              '<button data-edit="' + esc(u.email) + '">Editar</button> ' +
+              (u.email !== S.boot.usuario.email ? '<button class="danger" data-borrar="' + esc(u.email) + '" data-nombre="' + esc(u.nombre) + '">Eliminar</button>' : '') + '</td></tr>';
         }).join('') + '</tbody></table></div></div>';
       const abrir = function (u) {
         modal(u ? 'Editar usuario' : 'Nuevo usuario',
@@ -1044,6 +1045,26 @@
             } });
       };
       document.getElementById('btnAddU').onclick = function () { abrir(null); };
+      body.querySelectorAll('[data-borrar]').forEach(function (b) {
+        b.onclick = function () {
+          const email = b.getAttribute('data-borrar'), nombre = b.getAttribute('data-nombre');
+          const confirmar = function (forzar) {
+            return api('eliminarUsuario', { email: email, forzar: forzar }).then(function () {
+              toast('Usuario eliminado', 'ok'); go('admin', { tab: 'usuarios' });
+            });
+          };
+          api('eliminarUsuario', { email: email, soloRevisar: true }).then(function (r) {
+            if (!r.referencias) {
+              modal('Eliminar a ' + nombre + '?', '<p>Se elimina el acceso de <b>' + esc(email) + '</b>. No tiene historial en la app, así que no se pierde nada.</p>',
+                { onOk: function () { return confirmar(false); }, okText: 'Eliminar' });
+            } else {
+              modal('No se puede eliminar sin confirmar', '<p>' + esc(nombre) + ' aparece en ' + r.referencias + ' registro(s) (' + esc(r.tablas.join(', ')) + ').</p>' +
+                '<p class="hint">Si lo eliminas de todos modos, sus registros se conservan con su correo, pero ya no tendrá acceso. Te recomendamos desactivarlo.</p>',
+                { onOk: function () { return confirmar(true); }, okText: 'Eliminar de todos modos' });
+            }
+          }).catch(err);
+        };
+      });
       body.querySelectorAll('[data-enlace]').forEach(function (b) {
         b.onclick = function () {
           const email = b.getAttribute('data-enlace');
