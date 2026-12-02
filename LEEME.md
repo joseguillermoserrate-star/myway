@@ -144,3 +144,13 @@ Revisión de la experiencia tras las funciones nuevas:
 - **Daily en un paso:** desde «Mi día», con lo que la persona dijo que haría ya precargado.
 - «Mi día» marca las actividades vencidas y por vencer.
 - El botón «Entrar con Google» solo aparece si están configurados el ID y el secreto.
+
+## Menos correos (v3.14.1)
+- **Corrige el correo diario:** todas las personas recibían el resumen de la primera de la lista (la app no cambiaba de usuario entre un envío y otro). Ahora cada persona recibe el suyo, una sola vez: cada envío se reclama con una marca en la base, aunque haya dos procesos durante un redespliegue.
+- **Un solo interruptor:** Ajustes → Parámetros → Avisos → «Enviar avisos por correo».
+  - Encendido: cada persona recibe como máximo un correo al día (8:00, lunes a viernes) con sus pendientes, solo si tiene alguno.
+  - Apagado: no sale ningún correo de avisos; todo se ve en la app («Mi día») y en el grupo de Telegram o Google Chat del proyecto.
+- Ya no hay correos sueltos de «Daily pendiente», «Daily sin registrar» ni «Acuerdos por cumplir»: esos avisos van solo al grupo del proyecto.
+- Se quitó el ajuste viejo «Enviar un solo correo resumen diario» (no hacía nada) y la hora del recordatorio de daily por correo.
+- Cada persona puede apagar su correo diario desde el enlace al pie del correo.
+- Los correos de cuenta (enlace de acceso, contraseña) siguen llegando siempre.

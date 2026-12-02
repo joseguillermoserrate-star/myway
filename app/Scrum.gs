@@ -1716,17 +1716,12 @@ function urlApp_() {
   try { return ScriptApp.getService().getUrl() || ''; } catch (e) { return ''; }
 }
 
-/** Trigger (hora configurable): recuerda el daily a quien no lo registró. */
+/**
+ * Ya no se envía un correo aparte para el daily: el daily pendiente va en el correo diario
+ * (si el correo está encendido) y en «Mi día». Se mantiene por compatibilidad.
+ */
 function recordatorioDaily() {
-  Db._reset();
-  const url = urlApp_();
-  faltantesDaily_().forEach(function (x) {
-    x.faltan.forEach(function (e) {
-      enviarCorreo_('DAILY_RECORDATORIO', [e], 'Daily pendiente · ' + x.proyecto.nombre,
-        '<p>Hola ' + nombreUsuario_(e) + ',</p><p>Aún no registraste tu daily de hoy en <b>' + x.proyecto.nombre + '</b>. Toma un minuto: qué hiciste, qué harás y si tienes algún impedimento.</p>' +
-        (url ? '<p><a href="' + url + '">Abrir el sistema</a></p>' : ''));
-    });
-  });
+  return 0;
 }
 
 /** Trigger (hora configurable): avisa al Scrum Master quién falta. */
@@ -1734,19 +1729,15 @@ function avisoDailySM() {
   Db._reset();
   faltantesDaily_().forEach(function (x) {
     const p = x.proyecto;
-    if ((p.chatWebhook || p.telegramChatId) && avisarChat_(p, '🕒 *' + p.nombre + '*: aún no registraron su daily de hoy: ' + x.faltan.map(nombreUsuario_).join(', ') + '.')) return;
-    const sm = Db.where('Miembros', { proyectoId: p.id }).filter(function (m) { return m.activo && rolTiene_(m, 'SPRINT_GESTIONAR'); })
-      .map(function (m) { return String(m.email).toLowerCase(); });
-    enviarCorreo_('DAILY_AVISO_SM', sm, 'Daily sin registrar hoy · ' + p.nombre,
-      '<p>Estas personas aún no registraron su daily de hoy en <b>' + p.nombre + '</b>:</p><ul>' +
-      x.faltan.map(function (e) { return '<li>' + nombreUsuario_(e) + '</li>'; }).join('') + '</ul>');
+    if (p.chatWebhook || p.telegramChatId) avisarChat_(p, '🕒 *' + p.nombre + '*: aún no registraron su daily de hoy: ' + x.faltan.map(nombreUsuario_).join(', ') + '.');
+    // Sin grupo de chat no se manda correo: se ve en la app (Daily del proyecto)
   });
 }
 
 /**
  * Trigger diario (hora configurable): avisa por el chat del proyecto (Telegram)
  * los acuerdos pendientes que vencen hoy o el próximo día hábil, y los vencidos.
- * Si el proyecto no tiene chat, el aviso sale por correo a cada responsable.
+ * Si el proyecto no tiene chat, no se envía nada aparte: los acuerdos van en el correo diario.
  * Cada acuerdo se avisa como máximo una vez por día.
  */
 function avisoAcuerdos() {
@@ -1768,15 +1759,8 @@ function avisoAcuerdos() {
       ['🗓 Vencen el ' + fechaTxt_(manana), lista.filter(function (a) { return a.fechaLimite > hoy; })]
     ].filter(function (g) { return g[1].length; });
     const texto = '🤝 *' + p.nombre + '*: acuerdos por cumplir\n' + grupos.map(function (g) { return g[0] + ':\n' + g[1].map(linea).join('\n'); }).join('\n');
-    const enviado = (p.chatWebhook || p.telegramChatId) && avisarChat_(p, texto);
-    if (!enviado) {
-      const porPersona = {};
-      lista.forEach(function (a) { const e = String(a.responsableEmail).toLowerCase(); (porPersona[e] = porPersona[e] || []).push(a); });
-      Object.keys(porPersona).forEach(function (e) {
-        enviarCorreo_('ACUERDOS', [e], 'Acuerdos por cumplir · ' + p.nombre, '<p>Hola ' + nombreUsuario_(e) + ',</p><p>Tienes acuerdos pendientes en <b>' + p.nombre + '</b>:</p><ul>' +
-          porPersona[e].map(function (a) { return '<li>' + a.descripcion + ' (hasta el ' + fechaTxt_(a.fechaLimite) + (a.fechaLimite < hoy ? ', vencido' : '') + ')</li>'; }).join('') + '</ul>');
-      });
-    }
+    // Solo al grupo del proyecto. Sin grupo, los acuerdos se ven en la app y van en el correo diario de cada responsable.
+    if (p.chatWebhook || p.telegramChatId) avisarChat_(p, texto);
     Db.tx(function (tx) { lista.forEach(function (a) { tx.update('Acuerdos', a.id, { avisado: hoy }); }); });
     avisados += lista.length;
   });

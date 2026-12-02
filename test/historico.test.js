@@ -158,9 +158,10 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   // =========================================================== Aviso de acuerdos
   await api('saveEvento', { proyectoId: pr2.id, tipo: 'PLANNING', fecha: hoy, sprintIds: gen[0].id, asistentes: ADMIN,
     acuerdos: [{ descripcion: 'Pedir accesos al banco', responsableEmail: ADMIN, fechaLimite: hoy }] });
+  const sinSuelto = correos.length;
   const avisados = ctx.entorno.ejecutar('', a => a.avisoAcuerdos());
   assert.equal(avisados, 1);
-  assert(correos.some(c => /Acuerdos por cumplir/.test(c.subject || c.asunto || JSON.stringify(c)))); ok('el aviso de acuerdos sale (por correo si no hay chat)');
+  assert(!correos.slice(sinSuelto).some(c => /Acuerdos por cumplir/.test(JSON.stringify(c)))); ok('los acuerdos no llegan en un correo aparte (van al grupo o al correo diario)');
   assert.equal(ctx.entorno.ejecutar('', a => a.avisoAcuerdos()), 0); ok('cada acuerdo se avisa una vez por día');
 
   // =========================================================== Correcciones: daily del SM, días hábiles, días restantes
@@ -173,8 +174,10 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   await api('asignarHistoriaSprint', { historiaId: hc.id, sprintId: sc.id, fechaFinPlan: dia(20) });
   await api('iniciarSprint', { id: sc.id, objetivo: 'Adelantar trabajo' });
   const antes = correos.length;
-  ctx.entorno.ejecutar('', a => a.recordatorioDaily());
-  assert(correos.slice(antes).some(c => JSON.stringify(c).includes(DEV) && /Daily pendiente/.test(JSON.stringify(c)))); ok('el Scrum Master recibe el recordatorio del daily');
+  ctx.entorno.ejecutar('', a => { a.recordatorioDaily(); a.avisoDailySM(); });
+  assert(!correos.slice(antes).some(c => /Daily pendiente|Daily sin registrar/.test(JSON.stringify(c)))); ok('el daily pendiente no genera correos aparte');
+  const pendDev = ctx.entorno.api(DEV, 'misPendientes', {}).data;
+  assert(pendDev.scrum.daily.some(x => x.proyectoId === pc.id)); ok('el daily pendiente se ve en «Mi día» del Scrum Master');
   const tabC = await api('getTablero', { proyectoId: pc.id });
   const dashC = await api('getDashboardScrum', { proyectoId: pc.id });
   assert.equal(tabC.sprint.diasRestantes, dashC.sprintActual.diasRestantes, tabC.sprint.diasRestantes + ' vs ' + dashC.sprintActual.diasRestantes); ok('tablero y dashboard muestran los mismos días restantes');
@@ -217,31 +220,37 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   assert(!malo.ok && /no pertenece a este proyecto/.test(malo.error)); ok('no acepta tareas de otro proyecto');
 
   // =========================================================== Avisos por correo: activar y desactivar desde el correo
-  const recibidos = (asunto) => correos.filter(c => c.to === DEV && new RegExp(asunto).test(c.subject || '')).length;
-  const a0 = recibidos('Daily pendiente · Correcciones');
-  ctx.entorno.ejecutar('', a => a.recordatorioDaily());
-  assert.equal(recibidos('Daily pendiente · Correcciones'), a0 + 1);
-  const mailDev = correos.filter(c => c.to === DEV && /Daily pendiente · Correcciones/.test(c.subject)).pop();
-  const token = (mailDev.htmlBody.match(/\/avisos\?t=([0-9a-f]{48})&tipo=DAILY_RECORDATORIO/) || [])[1];
-  assert(token && /Dejar de recibir este aviso/.test(mailDev.htmlBody)); ok('el recordatorio trae un enlace para dejar de recibirlo');
+  const { enviarResumenes: envRes } = require('../server');
+  const recibidos = () => correos.filter(c => c.to === DEV && /Tu día en MyWay/.test(c.subject || '')).length;
+  await api('saveEvento', { proyectoId: pc.id, tipo: 'PLANNING', fecha: hoy, sprintIds: sc.id, asistentes: ADMIN,
+    acuerdos: [{ descripcion: 'Preparar la demo para el cliente', responsableEmail: DEV, fechaLimite: dia(3) }] });
+  const a0 = recibidos();
+  envRes(ctx, '2026-11-30');
+  assert.equal(recibidos(), a0 + 1);
+  const mailDev = correos.filter(c => c.to === DEV && /Tu día en MyWay/.test(c.subject)).pop();
+  const token = (mailDev.htmlBody.match(/\/avisos\?t=([0-9a-f]{48})&tipo=RESUMEN_DIARIO/) || [])[1];
+  assert(token && /Dejar de recibir este aviso/.test(mailDev.htmlBody)); ok('el correo diario trae un enlace para dejar de recibirlo');
   assert(/avisos\/baja\?t=/.test(mailDev.headers['List-Unsubscribe']) && mailDev.headers['List-Unsubscribe-Post'] === 'List-Unsubscribe=One-Click'); ok('el correo trae la baja de un clic del programa de correo');
-  const pag = await web('/avisos?t=' + token + '&tipo=DAILY_RECORDATORIO');
+  const pag = await web('/avisos?t=' + token + '&tipo=RESUMEN_DIARIO');
   const html = await pag.text();
-  assert(pag.status === 200 && /Recordatorio de daily pendiente/.test(html) && /Dev Uno/.test(html), pag.status + ' ' + html.substring(0, 600)); ok('el enlace abre la página de avisos sin iniciar sesión');
-  const off = await (await form('/avisos', { t: token, tipo: 'DAILY_RECORDATORIO', activo: '0' })).text();
-  assert(/Dejarás de recibir/.test(off)); ok('desde la página se desactiva el aviso');
-  ctx.entorno.ejecutar('', a => a.recordatorioDaily());
-  assert.equal(recibidos('Daily pendiente · Correcciones'), a0 + 1); ok('quien lo desactivó ya no recibe el recordatorio');
-  await form('/avisos', { t: token, tipo: 'DAILY_RECORDATORIO', activo: '1' });
-  ctx.entorno.ejecutar('', a => a.recordatorioDaily());
-  assert.equal(recibidos('Daily pendiente · Correcciones'), a0 + 2); ok('al activarlo de nuevo vuelve a recibirlo');
-  const baja = await web('/avisos/baja?t=' + token + '&tipo=DAILY_RECORDATORIO', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'List-Unsubscribe=One-Click' });
+  assert(pag.status === 200 && /Correo diario de MyWay/.test(html) && /Dev Uno/.test(html), pag.status + ' ' + html.substring(0, 600)); ok('el enlace abre la página de avisos sin iniciar sesión');
+  const off = await (await form('/avisos', { t: token, tipo: 'RESUMEN_DIARIO', activo: '0' })).text();
+  assert(/Dejarás de recibir/.test(off)); ok('desde la página la persona apaga su correo diario');
+  envRes(ctx, '2026-12-01');
+  assert.equal(recibidos(), a0 + 1); ok('quien lo apagó ya no recibe correo');
+  await form('/avisos', { t: token, tipo: 'RESUMEN_DIARIO', activo: '1' });
+  envRes(ctx, '2026-12-03');
+  assert.equal(recibidos(), a0 + 2); ok('al encenderlo de nuevo vuelve a recibirlo');
+  const baja = await web('/avisos/baja?t=' + token + '&tipo=RESUMEN_DIARIO', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'List-Unsubscribe=One-Click' });
   assert.equal(baja.status, 200);
-  ctx.entorno.ejecutar('', a => a.recordatorioDaily());
-  assert.equal(recibidos('Daily pendiente · Correcciones'), a0 + 2); ok('la baja de un clic desactiva el aviso');
+  envRes(ctx, '2026-12-04');
+  assert.equal(recibidos(), a0 + 2); ok('la baja de un clic apaga el correo');
+  await form('/avisos', { t: token, tipo: 'RESUMEN_DIARIO', activo: '1' });
+  await api('saveAjustes', { valores: { 'avisos.correo': false } });
+  envRes(ctx, '2026-12-07');
+  assert.equal(recibidos(), a0 + 2); ok('con el envío de correos apagado por el administrador, nadie recibe correos de avisos');
+  await api('saveAjustes', { valores: { 'avisos.correo': true } });
   assert.equal((await web('/avisos?t=' + 'a'.repeat(48))).status, 404); ok('una llave inventada no muestra nada');
-  const todos = await (await form('/avisos', { t: token, tipo: 'TODOS', activo: '0' })).text();
-  assert((todos.match(/Desactivado/g) || []).length === 4); ok('se pueden desactivar todos los avisos de una vez');
   assert(/Mis avisos por correo/.test(await (await web('/cuenta')).text())); ok('«Mi cuenta» tiene el acceso a Mis avisos por correo');
 
   // =========================================================== Tradicional: pendientes, apoyo y respaldos
@@ -337,9 +346,14 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
     const n = enviarResumenes(ctx, '2026-12-02');
     const resumenes = correos.slice(antesR).filter(c => /Tu día en MyWay/.test(JSON.stringify(c)));
     assert.equal(n, resumenes.length); ok('el resumen diario se envía solo a quien tiene pendientes (' + n + ' persona(s))');
-    assert(resumenes.every(c => (JSON.stringify(c).match(/Tu día en MyWay/g) || []).length === 1)); ok('un solo correo por persona');
+    assert.equal(new Set(resumenes.map(c => c.to)).size, resumenes.length); ok('un solo correo por persona, cada uno a una persona distinta');
+    assert(resumenes.every(c => c.htmlBody.includes('Hola ' + (c.to === ADMIN ? 'admin' : '')) || c.to !== ADMIN)); 
+    assert(resumenes.every(c => !c.htmlBody.includes('Hola admin') || c.to === ADMIN)); ok('cada persona recibe sus propios pendientes, no los de otra');
     if (resumenes.length) assert(/\/\?p=PRY-\d+&tab=/.test(JSON.stringify(resumenes[0]).replace(/\\u0026|&amp;/g, '&'))); ok('el resumen trae enlaces directos al proyecto y la sección');
     assert.equal(enviarResumenes(ctx, '2026-12-05'), 0); ok('el sábado no se envía resumen');
+    const otraVez = correos.length;
+    assert.equal(enviarResumenes(ctx, '2026-12-02'), 0); assert.equal(correos.length, otraVez); ok('el mismo día no se repite el resumen (aunque corra dos veces)');
+    assert.equal(ctx.almacen.reclamar('X_PRUEBA', 'a'), true); assert.equal(ctx.almacen.reclamar('X_PRUEBA', 'a'), false); assert.equal(ctx.almacen.reclamar('X_PRUEBA', 'b'), true); ok('la marca de tarea solo la toma un proceso');
     const desdeIngreso = await web('/?p=PRY-0001&tab=avance', { redirect: 'manual' });
     const ck = cookie; cookie = '';
     const sinSesion = await web('/?p=PRY-0001&tab=avance', { redirect: 'manual' });

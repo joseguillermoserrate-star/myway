@@ -524,10 +524,9 @@ function horaLocal(tz, d) {
 function tareasPendientes(ctx, ahora) {
   const { almacen, entorno, op } = ctx;
   const t = horaLocal(op.tz, ahora);
-  const horas = entorno.ejecutar('', a => { a.Db._reset(); return { rec: Number(a.ajuste_('daily.horaRecordatorio')) || 11, sm: Number(a.ajuste_('daily.horaAvisoSM')) || 15, acu: Number(a.ajuste_('acuerdos.horaAviso')) || 9, res: Number(a.ajuste_('avisos.horaResumen')) || 8 }; });
+  const horas = entorno.ejecutar('', a => { a.Db._reset(); return { sm: Number(a.ajuste_('daily.horaAvisoSM')) || 15, acu: Number(a.ajuste_('acuerdos.horaAviso')) || 9, res: Number(a.ajuste_('avisos.horaResumen')) || 8 }; });
   const tareas = [
     ['snapshot', 6, () => entorno.ejecutar('', a => a.snapshotDiario())],
-    ['recordatorio', horas.rec, () => entorno.ejecutar('', a => a.recordatorioDaily())],
     ['avisoSM', horas.sm, () => entorno.ejecutar('', a => a.avisoDailySM())],
     ['acuerdos', horas.acu, () => entorno.ejecutar('', a => a.avisoAcuerdos())],
     ['respaldo', 2, () => respaldar(ctx, t.fecha)],
@@ -537,8 +536,8 @@ function tareasPendientes(ctx, ahora) {
   const hechas = [];
   tareas.forEach(([nombre, hora, fn]) => {
     const clave = 'TAREA_' + nombre;
-    if (t.hora >= hora && almacen.getProp(clave) !== t.fecha) {
-      almacen.setProp(clave, t.fecha); // se marca antes para no repetir aunque falle
+    // Se reclama antes de ejecutar: no se repite aunque falle ni aunque haya dos procesos a la vez
+    if (t.hora >= hora && almacen.getProp(clave) !== t.fecha && almacen.reclamar(clave, t.fecha)) {
       try { fn(); hechas.push(nombre); } catch (e) { console.error('Tarea', nombre, 'falló:', e.message); }
     }
   });
@@ -551,6 +550,7 @@ function enviarResumenes(ctx, fecha) {
   if (dia === 0 || dia === 6) return 0;
   let n = 0;
   ctx.entorno.ejecutar('', a => a.usuariosResumen_()).forEach(email => {
+    if (!ctx.almacen.reclamar('RESUMEN_' + email, fecha)) return; // ya recibió el de hoy
     try { if (ctx.entorno.ejecutar(email, a => a.resumenDiarioDe_()) > 0) n++; } catch (e) { console.error('Resumen', email, e.message); }
   });
   return n;
