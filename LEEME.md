@@ -184,3 +184,6 @@ Revisión de la experiencia tras las funciones nuevas:
   - El estado del último respaldo externo se ve en `/salud`. La retención se configura en el propio almacenamiento (regla de ciclo de vida).
   - Restaurar: `node scripts/restaurar-respaldo.js <archivo.mwbk> <carpeta>` (también sirve para `fotos-<fecha>.tar.gz`).
   - En el servidor local futuro se puede usar MinIO en el otro servidor como almacenamiento (compatible con S3): mismas variables.
+
+## Días de atraso en Scrum (v3.16.1)
+- El dashboard Scrum muestra en «Fin estimado» los días hábiles de atraso (o de adelanto) frente al fin comprometido de la línea base, igual que en Tradicional. Usa el pronóstico con 85% de probabilidad cuando hay al menos 2 sprints cerrados; si no, la proyección simple; si aún no hay datos, indica cuántos sprints faltan para estimar.

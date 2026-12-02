@@ -1389,6 +1389,11 @@ function apiGetDashboardScrum_(q) {
   // Pronóstico
   const restantes = release.filter(function (h) { return h.estado !== ESTADO_HECHO; }).reduce(function (a, h) { return a + puntosDe_(h); }, 0);
   const pron = pronosticoMonteCarlo_(p, restantes, c.fechaFinLB || p.fechaFinPlan);
+  // Días hábiles de atraso: fin estimado (85% de probabilidad, o proyección simple) frente al fin comprometido
+  const finComp = c.fechaFinLB || p.fechaFinPlan, finEst = (pron.suficiente && pron.fecha85) || c.fechaFinProyectada || '';
+  const calA = calendarioProyecto_(p);
+  const diasAtraso = finEst && finComp ? (finEst > finComp ? Calc.contarHabiles(Calc.addDays(finComp, 1), finEst, calA)
+    : -Calc.contarHabiles(Calc.addDays(finEst, 1), finComp, calA)) : null;
 
   // Cambios de alcance
   const cambios = Db.where('CambiosAlcance', { proyectoId: p.id });
@@ -1445,7 +1450,7 @@ function apiGetDashboardScrum_(q) {
       return { sprint: nombreSprint_(s), comprometido: Number(s.puntosComprometidos) || 0, agregado: agregado, completado: Number(s.puntosCompletados) || 0 };
     }),
     cargaHistorica: !!p.cargaHistorica, registrosHistoricos: registrosHistoricos_(p.id),
-    sprintActual: sprintActual, pronostico: pron, restantes: restantes,
+    sprintActual: sprintActual, pronostico: pron, restantes: restantes, diasAtrasoEstimado: diasAtraso, fechaFinComprometida: finComp,
     cambios: { n: cambios.length, neto: neto, sinVersion: cambios.filter(function (x) { return !x.versionId; }).length },
     pareto: pareto, cumplimientoDaily: cumplimientoDaily, impedimentos: impedimentos,
     riesgos: p.modRiesgos ? Db.where('Riesgos', { proyectoId: p.id }).filter(function (r) { return r.estado === 'Abierto' || r.estado === 'En seguimiento'; })

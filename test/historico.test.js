@@ -86,6 +86,7 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   assert.equal(s3.fechaInicio, dia(-41)); ok('el sprint de arrastre empieza al día siguiente del cierre real');
 
   const dash = await api('getDashboardScrum', { proyectoId: pid });
+  assert(typeof dash.diasAtrasoEstimado === 'number' && dash.fechaFinComprometida, JSON.stringify([dash.diasAtrasoEstimado, dash.fechaFinComprometida])); ok('el dashboard Scrum calcula los días hábiles de atraso estimados');
   const punto = dash.burnup.find(x => x.fecha === dia(-52));
   assert(punto && punto.hecho === 3, JSON.stringify(punto)); ok('el burnup muestra lo ejecutado en su fecha real');
   assert(dash.curva.some(x => x.fecha === dia(-47) && x.real > 0)); ok('la curva S usa las fechas reales');

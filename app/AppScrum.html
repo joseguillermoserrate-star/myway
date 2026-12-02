@@ -56,6 +56,11 @@
       const fin = pr.suficiente && pr.fecha85 ? f(pr.fecha85) : (d.fechaFinProyectada ? f(d.fechaFinProyectada) : '—');
       const finSub = pr.suficiente && pr.fecha85 ? 'con 85% de probabilidad' + (pr.probabilidadFin != null ? ' · ' + Math.round(pr.probabilidadFin * 100) + '% de llegar al ' + f(d.fechaFinLB) : '')
         : (pr.suficiente === false ? 'pronóstico con ' + (2 - pr.sprintsCerrados) + ' sprint(s) cerrado(s) más' : 'comprometido ' + f(d.fechaFinLB));
+      // Días de atraso como número, igual que en Tradicional
+      const at = d.diasAtrasoEstimado;
+      const finSub2 = at == null ? finSub : (at > 0 ? '<span style="color:var(--rojo)">+' + at + ' días hábiles</span> sobre el ' + f(d.fechaFinComprometida)
+        : (at < 0 ? '<span style="color:var(--verde)">' + (-at) + ' días hábiles antes</span> del ' + f(d.fechaFinComprometida) : 'a tiempo · ' + f(d.fechaFinComprometida))) +
+        (pr.suficiente && pr.fecha85 ? '<div class="small muted">pronóstico con 85% de probabilidad</div>' : '');
       body.innerHTML = A.avisoHistorico(d) +
         '<div class="diag ' + dg.nivel + '"><div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><h2>' + esc(dg.titulo) + '</h2>' +
           '<button class="link small" data-claude="estado" style="white-space:nowrap" title="Pide a tu Claude un análisis para gerencia">✦ Analizar con Claude</button></div>' + (dg.detalle ? '<div>' + esc(dg.detalle) + '</div>' : '') +
@@ -64,7 +69,7 @@
           kpi('Avance ejecutado', U.pct(i.realPct), 'plan ' + U.pct(i.planPct)) +
           (sa ? kpi(sa.nombre, sa.hechos + ' / ' + sa.puntos + ' pts', sa.diasRestantes + ' día(s) restante(s)' + (sa.agregados ? ' · <span style="color:var(--amarillo)">+' + sa.agregados + ' agregados</span>' : ''))
             : kpi('Sprint en curso', '—', 'ningún sprint iniciado')) +
-          kpi('Fin estimado', fin, finSub) +
+          kpi('Fin estimado', fin, finSub2) +
           kpi('Cambios de alcance', (d.cambios.neto > 0 ? '+' : '') + d.cambios.neto + ' pts', d.cambios.n + ' cambio(s)' + (d.cambios.sinVersion ? ' · <span style="color:var(--amarillo)">' + d.cambios.sinVersion + ' sin versionar</span>' : '')) +
         '</div>' +
         '<div class="card"><div class="page-head" style="margin-bottom:6px"><h3>Curva S' + U.ayuda('Puntos de la línea base ejecutados frente a lo planificado según las fechas comprometidas de cada historia.') + '</h3>' +
