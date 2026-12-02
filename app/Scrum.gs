@@ -1721,8 +1721,9 @@ function recordatorioDaily() {
   Db._reset();
   const url = urlApp_();
   faltantesDaily_().forEach(function (x) {
-    // Quien recibe el resumen diario ya tiene ahí su daily pendiente: no se le manda otro correo
-    x.faltan.filter(function (e) { return !recibeResumen_(e); }).forEach(function (e) {
+    // Con el resumen diario activo, el daily pendiente ya va en el resumen de la mañana: no se manda otro correo
+    if (soloResumenPorCorreo_()) return;
+    x.faltan.forEach(function (e) {
       enviarCorreo_('DAILY_RECORDATORIO', [e], 'Daily pendiente · ' + x.proyecto.nombre,
         '<p>Hola ' + nombreUsuario_(e) + ',</p><p>Aún no registraste tu daily de hoy en <b>' + x.proyecto.nombre + '</b>. Toma un minuto: qué hiciste, qué harás y si tienes algún impedimento.</p>' +
         (url ? '<p><a href="' + url + '">Abrir el sistema</a></p>' : ''));
@@ -1736,6 +1737,7 @@ function avisoDailySM() {
   faltantesDaily_().forEach(function (x) {
     const p = x.proyecto;
     if ((p.chatWebhook || p.telegramChatId) && avisarChat_(p, '🕒 *' + p.nombre + '*: aún no registraron su daily de hoy: ' + x.faltan.map(nombreUsuario_).join(', ') + '.')) return;
+    if (soloResumenPorCorreo_()) return; // sin grupo de chat, se ve en la app (no se manda correo extra)
     const sm = Db.where('Miembros', { proyectoId: p.id }).filter(function (m) { return m.activo && rolTiene_(m, 'SPRINT_GESTIONAR'); })
       .map(function (m) { return String(m.email).toLowerCase(); });
     enviarCorreo_('DAILY_AVISO_SM', sm, 'Daily sin registrar hoy · ' + p.nombre,
@@ -1773,8 +1775,8 @@ function avisoAcuerdos() {
     if (!enviado) {
       const porPersona = {};
       lista.forEach(function (a) { const e = String(a.responsableEmail).toLowerCase(); (porPersona[e] = porPersona[e] || []).push(a); });
-      // Quien recibe el resumen diario ya tiene ahí sus acuerdos: no se le manda otro correo
-      Object.keys(porPersona).filter(function (e) { return !recibeResumen_(e); }).forEach(function (e) {
+      // Con el resumen diario activo, los acuerdos ya van en el resumen de la mañana: no se manda otro correo
+      Object.keys(porPersona).filter(function () { return !soloResumenPorCorreo_(); }).forEach(function (e) {
         enviarCorreo_('ACUERDOS', [e], 'Acuerdos por cumplir · ' + p.nombre, '<p>Hola ' + nombreUsuario_(e) + ',</p><p>Tienes acuerdos pendientes en <b>' + p.nombre + '</b>:</p><ul>' +
           porPersona[e].map(function (a) { return '<li>' + a.descripcion + ' (hasta el ' + fechaTxt_(a.fechaLimite) + (a.fechaLimite < hoy ? ', vencido' : '') + ')</li>'; }).join('') + '</ul>');
       });

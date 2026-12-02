@@ -187,6 +187,9 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   const antesD = correos.length;
   ctx.entorno.ejecutar('', a => a.recordatorioDaily());
   assert(!correos.slice(antesD).some(c => /Daily pendiente/.test(JSON.stringify(c)))); ok('con el resumen diario activo, el daily pendiente no llega en un correo aparte');
+  const antesSM = correos.length;
+  ctx.entorno.ejecutar('', a => a.avisoDailySM());
+  assert(!correos.slice(antesSM).some(c => /Daily sin registrar/.test(JSON.stringify(c)))); ok('con el resumen diario activo, el aviso al Scrum Master no llega por correo');
   await api('saveAjustes', { valores: { 'avisos.resumenDiario': false } });
   const tabC = await api('getTablero', { proyectoId: pc.id });
   const dashC = await api('getDashboardScrum', { proyectoId: pc.id });

@@ -83,9 +83,12 @@ function avisosCambiar(token, tipo, activo) {
 
 
 // ============================================================ resumen diario
-/** ¿Esta persona recibe el resumen diario? Si lo recibe, no se le mandan correos sueltos de daily ni acuerdos. */
-function recibeResumen_(email) {
-  return ajuste_('avisos.resumenDiario') !== false && avisoActivo_(email, 'RESUMEN_DIARIO') && !Auth.ausente(String(email).toLowerCase(), hoy_());
+/**
+ * Con el resumen diario activo, el correo es solo para el resumen (una vez al día por persona).
+ * Los demás avisos (daily, acuerdos, quién falta en el daily) van solo al grupo de Telegram o Google Chat del proyecto.
+ */
+function soloResumenPorCorreo_() {
+  return ajuste_('avisos.resumenDiario') !== false;
 }
 
 /** Personas que reciben el resumen hoy: activas y no ausentes. */

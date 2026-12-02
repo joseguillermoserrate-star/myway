@@ -147,5 +147,6 @@ Revisión de la experiencia tras las funciones nuevas:
 
 ## Menos correos (v3.14.1)
 - Corrige el resumen duplicado: durante un redespliegue convivían dos procesos y ambos enviaban. Ahora cada tarea programada y cada resumen por persona se reclaman con una marca atómica en la base: solo uno los envía.
-- El resumen diario ahora incluye el daily pendiente. Para quien recibe el resumen ya no salen correos sueltos de «Daily pendiente» ni de «Acuerdos por cumplir» (los avisos al grupo de Telegram o Google Chat siguen igual).
-- Resultado: como máximo un correo al día por persona (más el aviso al Scrum Master de quién no registró el daily, solo si el proyecto no tiene grupo de chat).
+- Regla de correo: con el resumen diario activo (Ajustes → Parámetros → Avisos), **el único correo es el resumen de la mañana**, como máximo uno al día por persona y solo si tiene pendientes. Incluye daily pendiente, acuerdos, actividades, aprobaciones, incidencias y riesgos.
+- Todo lo demás (quién no registró el daily, acuerdos por vencer, inicio y cierre de sprint, impedimentos, solicitudes de línea base) va solo al grupo de Telegram o Google Chat del proyecto. Si el proyecto no tiene grupo, se ve en la app («Mi día») y en el resumen.
+- Si se apaga el resumen diario para todos, vuelven los correos sueltos como antes.
