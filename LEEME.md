@@ -173,9 +173,14 @@ Revisión de la experiencia tras las funciones nuevas:
 - **Pantallas vacías con guía** y botón que lleva al lugar (Cronograma, Backlog, Sprints).
 - **Errores con solución:** los errores frecuentes dicen qué hacer y, si aplica, tienen un botón que lleva a la pestaña correcta.
 - **Alerta de semáforo:** un mensaje al grupo de Telegram o Google Chat cuando el proyecto cambia de color (después de la foto diaria de las 6:00), con el enlace al dashboard. Se apaga en Ajustes → Parámetros → Avisos.
-- **Respaldo externo cifrado (opcional):** cada día, después del respaldo local de las 2:00, arma la base, `/data/adjuntos` y `/data/avatares`, los comprime, los cifra (AES-256-GCM) y los sube a un almacenamiento compatible con S3 (Cloudflare R2, Backblaze B2, Wasabi, AWS S3). Variables:
+- **Respaldo local completo (en el mismo servidor, siempre activo):**
+  - Cada noche a las 2:00: la base (`/data/respaldos/myway-<fecha>.db`) y las fotos de perfil (`/data/respaldos/fotos-<fecha>.tar.gz`). Se conservan `BACKUP_DAYS` días (14 por defecto).
+  - **Papelera de adjuntos:** un archivo de respaldo que se quita (por una persona, por la limpieza del administrador o porque se borró su proyecto) no se elimina: pasa a `/data/respaldos/papelera/<fecha>__<archivo>` y se conserva los mismos días. Los adjuntos no se copian cada día porque nunca se modifican.
+  - Protege de errores humanos, no de perder el servidor: para eso está el respaldo externo.
+- **Respaldo externo cifrado (opcional, para cuando haya otro servidor):** cada día, después del respaldo local de las 2:00, arma la base, `/data/adjuntos` y `/data/avatares`, los comprime, los cifra (AES-256-GCM) y los sube a un almacenamiento compatible con S3 (Cloudflare R2, Backblaze B2, Wasabi, AWS S3). Variables:
   - `RESPALDO_S3_URL` (por ejemplo `https://<cuenta>.r2.cloudflarestorage.com`), `RESPALDO_S3_BUCKET`, `RESPALDO_S3_ACCESS_KEY`, `RESPALDO_S3_SECRET_KEY`
   - `RESPALDO_CLAVE`: clave de cifrado (guárdala fuera del servidor: sin ella no se puede restaurar)
   - Opcionales: `RESPALDO_S3_REGION` (por defecto `auto`), `RESPALDO_S3_PREFIJO` (por defecto `myway/`)
   - El estado del último respaldo externo se ve en `/salud`. La retención se configura en el propio almacenamiento (regla de ciclo de vida).
-  - Restaurar: `node scripts/restaurar-respaldo.js <archivo.mwbk> <carpeta>`.
+  - Restaurar: `node scripts/restaurar-respaldo.js <archivo.mwbk> <carpeta>` (también sirve para `fotos-<fecha>.tar.gz`).
+  - En el servidor local futuro se puede usar MinIO en el otro servidor como almacenamiento (compatible con S3): mismas variables.

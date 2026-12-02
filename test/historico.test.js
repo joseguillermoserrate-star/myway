@@ -303,6 +303,18 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   const huerfano = path.join(dirAdj, 'huerfano.pdf'); fs.writeFileSync(huerfano, 'x'); fs.utimesSync(huerfano, new Date(Date.now() - 3 * 864e5), new Date(Date.now() - 3 * 864e5));
   const { limpiarAdjuntos } = require('../server');
   assert.equal(limpiarAdjuntos(ctx), 1); assert.equal(fs.readdirSync(dirAdj).length, 1); ok('el barrido diario borra solo los archivos sin registro');
+  const pap = path.join(ctx.op.datos, 'respaldos', 'papelera');
+  assert(fs.existsSync(pap) && fs.readdirSync(pap).some(f => /^\d{4}-\d{2}-\d{2}__/.test(f))); ok('lo borrado va a la papelera, no se pierde');
+  {
+    const { respaldar, podarRespaldos } = require('../server');
+    fs.writeFileSync(path.join(pap, '2000-01-01__viejo.pdf'), 'x');
+    respaldar(ctx, '2030-01-01');
+    await new Promise(r => setTimeout(r, 400));
+    const dirR = path.join(ctx.op.datos, 'respaldos');
+    assert(fs.existsSync(path.join(dirR, 'myway-2030-01-01.db')) && fs.existsSync(path.join(dirR, 'fotos-2030-01-01.tar.gz'))); ok('el respaldo diario guarda la base y las fotos de perfil');
+    assert(!fs.existsSync(path.join(pap, '2000-01-01__viejo.pdf'))); ok('la papelera conserva solo los últimos días');
+    podarRespaldos(ctx, '2030-01-01');
+  }
   const hs = await historia(pid, 'Con respaldo', 1);
   await api('agregarEnlace', { proyectoId: pid, itemTipo: 'HISTORIA', itemId: hs.id, url: 'https://miempresa.sharepoint.com/doc' });
   assert.equal((await api('listAdjuntos', { proyectoId: pid, itemTipo: 'HISTORIA', itemId: hs.id })).items.length, 1); ok('las historias Scrum también tienen respaldos');

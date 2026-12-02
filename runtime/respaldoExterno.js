@@ -73,6 +73,15 @@ async function* flujoTar(archivos) {
   yield Buffer.alloc(1024);
 }
 
+/** Respaldo local del día de las fotos de perfil, en .tar.gz (la base se copia aparte como .db). */
+async function crearLocal({ datos, destino }) {
+  const archivos = listar(datos, 'avatares');
+  const tmp = destino + '.parcial';
+  await pipeline(Readable.from(flujoTar(archivos)), zlib.createGzip(), fs.createWriteStream(tmp));
+  fs.renameSync(tmp, destino);
+  return { bytes: fs.statSync(destino).size, archivos: archivos.length };
+}
+
 /** Crea el archivo cifrado en `destino`. Devuelve su tamaño en bytes. */
 async function crearArchivo({ datos, archivoDb, clave, destino }) {
   const archivos = [['myway.db', archivoDb]].concat(listar(datos, 'adjuntos'), listar(datos, 'avatares'));
@@ -90,6 +99,7 @@ async function crearArchivo({ datos, archivoDb, clave, destino }) {
 
 /** Descifra y extrae un .mwbk en `carpeta`. Devuelve la lista de archivos extraídos. */
 async function restaurar(archivo, clave, carpeta) {
+  if (/\.tar\.gz$/.test(archivo)) return extraer([fs.createReadStream(archivo), zlib.createGunzip()], carpeta);
   const fd = fs.openSync(archivo, 'r');
   const total = fs.fstatSync(fd).size;
   const cab = Buffer.alloc(MAGIA.length + 28), tag = Buffer.alloc(16);
@@ -100,6 +110,11 @@ async function restaurar(archivo, clave, carpeta) {
   const sal = cab.subarray(MAGIA.length, MAGIA.length + 16), iv = cab.subarray(MAGIA.length + 16);
   const descifra = crypto.createDecipheriv('aes-256-gcm', crypto.scryptSync(String(clave), sal, 32), iv);
   descifra.setAuthTag(tag);
+  return extraer([fs.createReadStream(archivo, { start: cab.length, end: total - 17 }), descifra, zlib.createGunzip()], carpeta);
+}
+
+/** Extrae un flujo tar en `carpeta` (rechaza rutas fuera de ella). */
+async function extraer(etapas, carpeta) {
   fs.mkdirSync(carpeta, { recursive: true });
   const extraidos = [];
   let buf = Buffer.alloc(0), actual = null, falta = 0, relleno = 0;
@@ -129,7 +144,7 @@ async function restaurar(archivo, clave, carpeta) {
     }
     yield Buffer.alloc(0);
   };
-  await pipeline(fs.createReadStream(archivo, { start: cab.length, end: total - 17 }), descifra, zlib.createGunzip(), lector, async function (s) { for await (const _ of s) { /* fin */ } });
+  await pipeline(...etapas, lector, async function (s) { for await (const _ of s) { /* fin */ } });
   return extraidos;
 }
 
@@ -187,4 +202,4 @@ async function respaldarExterno(ctx, fecha, archivoDb, cfg) {
   return estado;
 }
 
-module.exports = { configDesdeEntorno, crearArchivo, restaurar, firmarPut, subir, respaldarExterno };
+module.exports = { configDesdeEntorno, crearLocal, crearArchivo, restaurar, firmarPut, subir, respaldarExterno };
