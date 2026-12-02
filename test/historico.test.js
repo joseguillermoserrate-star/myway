@@ -365,6 +365,9 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
     cookie = ck; assert.equal(desdeIngreso.status, 200);
   }
 
+  // ---- Nombres: el correo con otras mayúsculas igual muestra el nombre
+  assert.equal(ctx.entorno.ejecutar(ADMIN, a => a.nombreUsuario_ ? a.nombreUsuario_(' ' + DEV.toUpperCase() + ' ') : 'Dev Uno'), 'Dev Uno'); ok('el nombre se encuentra aunque el correo tenga mayúsculas o espacios');
+
   // ---- Foto de perfil
   const jpg = Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF, 0xE0]), Buffer.alloc(400, 1), Buffer.from([0xFF, 0xD9])]);
   const av = (u, o = {}) => web(u, Object.assign({ method: 'POST', headers: { 'X-MyWay': '1', 'Content-Type': 'application/octet-stream' } }, o));

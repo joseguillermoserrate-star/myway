@@ -303,9 +303,15 @@ function crearApp(ctx) {
 api:function(a,p){fetch('/api',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-MyWay':'1'},body:JSON.stringify({accion:a,payload:p||{}})})
 .then(function(r){if(r.status===401){location.href='/ingresar';return new Promise(function(){})}if(r.status===428){location.href='/cuenta?primera=1';return new Promise(function(){})}return r.json()})
 .then(function(j){ok&&ok(j)}).catch(function(e){fail&&fail(e)})}}}window.google={script:{run:mk(null,null)}}})();
-document.addEventListener('DOMContentLoaded',function(){var t=document.querySelector('.topbar');if(!t)return;var a=document.createElement('a');a.className='link';a.href='/cuenta';a.textContent='Mi cuenta';
-a.style.cssText='color:inherit;text-decoration:none;font-size:14px;padding:6px 10px';var av=document.createElement('a');av.href='/cuenta';av.className='av';av.title='Mi cuenta';av.setAttribute('aria-label','Mi cuenta');var im=new Image();im.alt='';im.onload=function(){av.textContent='';av.appendChild(im)};im.src='/avatar';
-var ini=function(){var n=(document.getElementById('tbUser')||{}).textContent||'';n=n.split('·')[0].trim();if(!n||av.querySelector('img'))return;av.textContent=n.split(' ').filter(Boolean).slice(0,2).map(function(w){return w.charAt(0)}).join('').toUpperCase()};var k=0,iv=setInterval(function(){ini();if(++k>20||av.textContent)clearInterval(iv)},400);t.appendChild(av);var b=a.cloneNode();b.href='/salir';b.textContent='Salir';if(window.MYWAY_ADMIN){var x=a.cloneNode();x.href='/exportar.xlsx';x.textContent='Excel';x.title='Descargar toda la información en Excel';t.appendChild(x);}t.appendChild(a);t.appendChild(b);});</script>`;
+document.addEventListener('DOMContentLoaded',function(){var t=document.querySelector('.topbar');if(!t)return;
+var w=document.createElement('div');w.className='menu-u';var av=document.createElement('button');av.type='button';av.className='av';av.title='Tu cuenta';av.setAttribute('aria-haspopup','true');av.setAttribute('aria-label','Tu cuenta');
+var im=new Image();im.alt='';im.onload=function(){av.textContent='';av.appendChild(im)};im.src='/avatar';
+var m=document.createElement('div');m.className='menu-u-lista';m.hidden=true;var nom=document.createElement('div');nom.className='menu-u-nombre';m.appendChild(nom);
+function it(h,tx){var a=document.createElement('a');a.href=h;a.textContent=tx;m.appendChild(a);return a}
+it('/cuenta','Mi cuenta y foto');if(window.MYWAY_ADMIN){it('/exportar.xlsx','Descargar todo en Excel')}it('/salir','Salir');
+av.onclick=function(e){e.stopPropagation();m.hidden=!m.hidden};document.addEventListener('click',function(){m.hidden=true});
+var ini=function(){var n=(document.getElementById('tbUser')||{}).textContent||'';nom.textContent=n;n=n.split('·')[0].trim();if(!n)return false;if(!av.querySelector('img'))av.textContent=n.split(' ').filter(Boolean).slice(0,2).map(function(x){return x.charAt(0)}).join('').toUpperCase();return true};
+var k=0,iv=setInterval(function(){if(ini()||++k>20)clearInterval(iv)},400);w.appendChild(av);w.appendChild(m);t.appendChild(w);});</script>`;
   function renderIndex() {
     const nombre = entorno.app.APP.NOMBRE, version = entorno.app.APP.VERSION;
     let h = fs.readFileSync(path.join(DIR_APP, 'Index.html'), 'utf8');

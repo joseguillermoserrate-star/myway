@@ -39,8 +39,14 @@ function requerido_(v, nombre) {
 }
 
 function nombreUsuario_(email) {
-  const u = email ? Db.get('Usuarios', email) : null;
-  return u ? (u.nombre || u.email) : (email || '');
+  if (!email) return '';
+  let u = Db.get('Usuarios', email);
+  if (!u) {
+    // El correo pudo guardarse con otras mayúsculas o espacios: se busca normalizado
+    const e = String(email).trim().toLowerCase();
+    u = Db.all('Usuarios').filter(function (x) { return String(x.email).trim().toLowerCase() === e; })[0];
+  }
+  return u ? (u.nombre || u.email) : String(email);
 }
 
 /** Feriados aplicables a un proyecto (si el proyecto los usa). */
@@ -371,7 +377,7 @@ function apiListUsuarios_() {
 
 function apiSaveUsuario_(p) {
   Auth.requireAdmin();
-  const email = Validar.correo(requerido_(p.email, 'Correo'), 'Correo');
+  const email = Validar.correo(requerido_(p.email, 'Correo'), 'Correo').trim().toLowerCase();
   const datos = {
     nombre: txt_(requerido_(p.nombre, 'Nombre'), 120), area: txt_(p.area, 120),
     rolGlobal: ROLES_GLOBALES.indexOf(p.rolGlobal) >= 0 ? p.rolGlobal : 'Usuario',

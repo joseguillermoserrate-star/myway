@@ -154,3 +154,12 @@ Revisión de la experiencia tras las funciones nuevas:
 - Se quitó el ajuste viejo «Enviar un solo correo resumen diario» (no hacía nada) y la hora del recordatorio de daily por correo.
 - Cada persona puede apagar su correo diario desde el enlace al pie del correo.
 - Los correos de cuenta (enlace de acceso, contraseña) siguen llegando siempre.
+
+## Mejoras visuales (v3.15.0)
+- El contenido usa todo el ancho junto al menú lateral (sin espacio vacío a la izquierda).
+- Los nombres se encuentran aunque el correo se haya guardado con otras mayúsculas o espacios; los correos de usuarios nuevos se guardan en minúsculas.
+- Fotos de perfil en el tablero y en el equipo del proyecto (iniciales si no hay foto).
+- El aviso de costo va dentro del diagnóstico del dashboard, no en una franja aparte.
+- Barra superior: solo la foto, con un menú (Mi cuenta y foto, Excel para administradores, Salir).
+- «Mi día»: lista compacta de tus proyectos activos con semáforo y avance, en lugar de las tarjetas grandes.
+- Íconos de línea en el menú lateral.

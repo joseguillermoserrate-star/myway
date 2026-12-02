@@ -467,10 +467,11 @@
       const i = d.indicadores, dg = d.diagnostico;
       const atraso = d.diasAtrasoProyectado;
       const verOriginal = d.lineaBase && d.lineaBase.versiones > 1;
-      body.innerHTML = A.avisoHistorico(d) + (d.costos && d.costos.aviso ? '<div class="card" style="margin-bottom:12px;padding:10px 16px;background:#fff7ed">⚠ ' + esc(d.costos.aviso) + '</div>' : '') +
+      body.innerHTML = A.avisoHistorico(d) +
         // Nivel 1: la respuesta
         '<div class="diag ' + dg.nivel + '"><div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><h2>' + esc(dg.titulo) + '</h2>' +
           '<button class="link small" id="btnClaudeT" style="white-space:nowrap" title="Pide a tu Claude un análisis para gerencia">✦ Analizar con Claude</button></div>' + (dg.detalle ? '<div>' + esc(dg.detalle) + '</div>' : '') +
+          (d.costos && d.costos.aviso ? '<div class="diag-nota">⚠ ' + esc(d.costos.aviso) + '</div>' : '') +
           (d.focos.length ? '<div class="focos"><span class="small muted" style="align-self:center">Dónde mirar:</span>' + d.focos.map(function (x) {
             return '<span class="foco" title="' + esc(x.responsable || '') + '">' + esc(x.codigoEdt) + ' ' + esc(x.nombre) + ' · −' + x.puntos.toFixed(1) + ' pts</span>';
           }).join('') + '</div>' : '') + '</div>' +
