@@ -11,7 +11,7 @@
 
 const APP = {
   NOMBRE: 'MyWay',
-  VERSION: '3.13.0',
+  VERSION: '3.14.0',
   TZ: 'America/La_Paz',
   PROP_SPREADSHEET_ID: 'SPREADSHEET_ID',
   CACHE_SEG: 300, // 5 min para catálogos
@@ -86,6 +86,8 @@ const AJUSTES_DEF = [
   { clave: 'scrum.aceptacionPO', grupo: 'Historias de usuario', tipo: 'bool', defecto: false, nombre: 'La velocidad solo cuenta las historias ejecutadas que el Product Owner aceptó (las no aceptadas pasan al siguiente sprint)' },
   { clave: 'acuerdos.recordatorio', grupo: 'Acuerdos', tipo: 'bool', defecto: true, nombre: 'Avisar por el chat del proyecto (Telegram) los acuerdos que vencen hoy o mañana y los vencidos' },
   { clave: 'acuerdos.horaAviso', grupo: 'Acuerdos', tipo: 'hora', defecto: 9, nombre: 'Hora del aviso de acuerdos' },
+  { clave: 'avisos.resumenDiario', grupo: 'Avisos', tipo: 'bool', defecto: true, nombre: 'Enviar a cada persona un resumen diario de sus pendientes (un solo correo, y solo si tiene algo)' },
+  { clave: 'avisos.horaResumen', grupo: 'Avisos', tipo: 'hora', defecto: 8, nombre: 'Hora del resumen diario (días de lunes a viernes)' },
   { clave: 'seguridad.dominios', grupo: 'Seguridad', tipo: 'texto', defecto: '', nombre: 'Dominios de correo permitidos para usuarios (separados por coma; vacío = cualquiera)' },
   { clave: 'notif.resumenDiario', grupo: 'Notificaciones', tipo: 'bool', defecto: true, nombre: 'Enviar un solo correo resumen diario (en vez de avisos sueltos)' },
   { clave: 'conector.activo', grupo: 'Conector de Claude', tipo: 'bool', defecto: false, nombre: 'Permitir que cada usuario conecte su Claude a sus proyectos' },

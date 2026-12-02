@@ -241,7 +241,7 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   assert.equal(recibidos('Daily pendiente · Correcciones'), a0 + 2); ok('la baja de un clic desactiva el aviso');
   assert.equal((await web('/avisos?t=' + 'a'.repeat(48))).status, 404); ok('una llave inventada no muestra nada');
   const todos = await (await form('/avisos', { t: token, tipo: 'TODOS', activo: '0' })).text();
-  assert((todos.match(/Desactivado/g) || []).length === 3); ok('se pueden desactivar todos los avisos de una vez');
+  assert((todos.match(/Desactivado/g) || []).length === 4); ok('se pueden desactivar todos los avisos de una vez');
   assert(/Mis avisos por correo/.test(await (await web('/cuenta')).text())); ok('«Mi cuenta» tiene el acceso a Mis avisos por correo');
 
   // =========================================================== Tradicional: pendientes, apoyo y respaldos
@@ -324,6 +324,32 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   await api('eliminarUsuario', { email: DEV, forzar: true }); ok('el administrador puede eliminarlo confirmando, y su historial se conserva');
   assert(!(await api('listUsuarios')).some(u => u.email === DEV)); ok('el usuario eliminado ya no aparece');
   await api('saveUsuario', { email: DEV, nombre: 'Dev Uno', rolGlobal: 'Usuario', activo: true });
+
+  {
+    const mp = await api('misPendientes', {});
+    assert(mp.actividades.every(a => typeof a.vencida === 'boolean' && typeof a.porVencer === 'boolean')); ok('mis pendientes marca actividades vencidas y por vencer');
+    assert(mp.scrum.daily.every(x => typeof x.ultimoHare === 'string')); ok('el daily rápido trae lo que la persona dijo que haría');
+  }
+  // ---- Resumen diario con enlaces directos
+  {
+    const antesR = correos.length;
+    const { enviarResumenes } = require('../server');
+    const n = enviarResumenes(ctx, '2026-12-02');
+    const resumenes = correos.slice(antesR).filter(c => /Tu día en MyWay/.test(JSON.stringify(c)));
+    assert.equal(n, resumenes.length); ok('el resumen diario se envía solo a quien tiene pendientes (' + n + ' persona(s))');
+    assert(resumenes.every(c => (JSON.stringify(c).match(/Tu día en MyWay/g) || []).length === 1)); ok('un solo correo por persona');
+    if (resumenes.length) assert(/\/\?p=PRY-\d+&tab=/.test(JSON.stringify(resumenes[0]).replace(/\\u0026|&amp;/g, '&'))); ok('el resumen trae enlaces directos al proyecto y la sección');
+    assert.equal(enviarResumenes(ctx, '2026-12-05'), 0); ok('el sábado no se envía resumen');
+    const desdeIngreso = await web('/?p=PRY-0001&tab=avance', { redirect: 'manual' });
+    const ck = cookie; cookie = '';
+    const sinSesion = await web('/?p=PRY-0001&tab=avance', { redirect: 'manual' });
+    assert(/\/ingresar\?sig=%2F%3Fp%3DPRY-0001%26tab%3Davance/.test(sinSesion.headers.get('location') || ''), sinSesion.headers.get('location')); ok('sin sesión, el enlace directo se conserva para después de ingresar');
+    const pag = await (await web('/ingresar?sig=' + encodeURIComponent('/?p=PRY-0001&tab=avance'))).text();
+    assert(pag.includes('name="sig"')); ok('la página de ingreso lleva el destino');
+    const malo = await (await web('/ingresar?sig=' + encodeURIComponent('//sitio-malo.com'))).text();
+    assert(!malo.includes('name="sig"')); ok('no acepta destinos externos (sin redirección abierta)');
+    cookie = ck; assert.equal(desdeIngreso.status, 200);
+  }
 
   // ---- Foto de perfil
   const jpg = Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF, 0xE0]), Buffer.alloc(400, 1), Buffer.from([0xFF, 0xD9])]);

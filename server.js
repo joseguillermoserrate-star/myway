@@ -40,6 +40,8 @@ const CFG = {
   maxTotalAdjuntosMB: Number(process.env.MAX_ADJUNTOS_TOTAL_MB) || 5120
 };
 const DIR_APP = path.join(__dirname, 'app');
+/** Solo vuelve a direcciones internas de la app del tipo /?p=PRY-0001&tab=avance (evita redirecciones abiertas). */
+const destinoSeguro = s => (typeof s === 'string' && /^\/\?[A-Za-z0-9=&._%-]{1,200}$/.test(s)) ? s : '';
 const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex');
 const seguro = CFG.url.startsWith('https://');
 
@@ -154,7 +156,8 @@ function crearApp(ctx) {
       const u = s ? entorno.usuario(s.email) : null;
       if (!s || !u || !u.activo) {
         if (s && (!u || !u.activo)) db.prepare('DELETE FROM sesiones WHERE id_hash = ?').run(s.idHash);
-        return tipo === 'api' ? res.status(401).json({ ok: false, error: 'Tu sesión terminó. Vuelve a ingresar.' }) : res.redirect('/ingresar');
+        const sig = req.path === '/' ? destinoSeguro(req.originalUrl) : '';
+        return tipo === 'api' ? res.status(401).json({ ok: false, error: 'Tu sesión terminó. Vuelve a ingresar.' }) : res.redirect('/ingresar' + (sig ? '?sig=' + encodeURIComponent(sig) : ''));
       }
       const c = db.prepare('SELECT debe_cambiar FROM credenciales WHERE email = ?').get(s.email);
       if (c && c.debe_cambiar && req.path !== '/cuenta') {
@@ -176,24 +179,24 @@ function crearApp(ctx) {
 
   // ---------------------------------------------------------- páginas de acceso
   app.get('/ingresar', (req, res) => {
-    if (sesion(req)) return res.redirect('/');
+    if (sesion(req)) return res.redirect(destinoSeguro(req.query.sig) || '/');
     const errores = { google: 'Tu cuenta de Google no está registrada o está inactiva en MyWay.', googlefallo: 'No se pudo completar el ingreso con Google. Intenta de nuevo.' };
-    res.type('html').send(paginas.ingresar({ google: !!op.googleId, error: errores[req.query.e] || '', aviso: req.query.ok ? 'Contraseña creada. Ya puedes ingresar.' : '' }));
+    res.type('html').send(paginas.ingresar({ sig: destinoSeguro(req.query.sig), google: !!(op.googleId && op.googleSecreto), error: errores[req.query.e] || '', aviso: req.query.ok ? 'Contraseña creada. Ya puedes ingresar.' : '' }));
   });
   app.post('/ingresar', form, (req, res) => {
     const email = String(req.body.email || '').trim().toLowerCase();
     const clave = String(req.body.clave || '');
     const kIp = 'ip:' + req.ip, kMail = 'mail:' + email;
-    if (bloqueado(kIp) || bloqueado(kMail)) return res.status(429).type('html').send(paginas.ingresar({ email, google: !!op.googleId, error: 'Demasiados intentos. Espera 15 minutos.' }));
+    if (bloqueado(kIp) || bloqueado(kMail)) return res.status(429).type('html').send(paginas.ingresar({ email, sig: destinoSeguro(req.body.sig), google: !!(op.googleId && op.googleSecreto), error: 'Demasiados intentos. Espera 15 minutos.' }));
     const u = email ? entorno.usuario(email) : null;
     const r = u && u.activo ? claveCorrecta(db, email, clave) : (claveCorrecta(db, '', clave), null);
     if (!r) {
       fallo(kIp); fallo(kMail);
-      return res.status(401).type('html').send(paginas.ingresar({ email, google: !!op.googleId, error: 'Correo o contraseña incorrectos.' }));
+      return res.status(401).type('html').send(paginas.ingresar({ email, sig: destinoSeguro(req.body.sig), google: !!(op.googleId && op.googleSecreto), error: 'Correo o contraseña incorrectos.' }));
     }
     intentos.delete(kMail);
     crearSesion(res, email, req);
-    res.redirect(r.debeCambiar ? '/cuenta?primera=1' : '/');
+    res.redirect(r.debeCambiar ? '/cuenta?primera=1' : (destinoSeguro(req.body.sig) || '/'));
   });
   app.get('/salir', (req, res) => {
     const s = sesion(req);
@@ -521,14 +524,15 @@ function horaLocal(tz, d) {
 function tareasPendientes(ctx, ahora) {
   const { almacen, entorno, op } = ctx;
   const t = horaLocal(op.tz, ahora);
-  const horas = entorno.ejecutar('', a => { a.Db._reset(); return { rec: Number(a.ajuste_('daily.horaRecordatorio')) || 11, sm: Number(a.ajuste_('daily.horaAvisoSM')) || 15, acu: Number(a.ajuste_('acuerdos.horaAviso')) || 9 }; });
+  const horas = entorno.ejecutar('', a => { a.Db._reset(); return { rec: Number(a.ajuste_('daily.horaRecordatorio')) || 11, sm: Number(a.ajuste_('daily.horaAvisoSM')) || 15, acu: Number(a.ajuste_('acuerdos.horaAviso')) || 9, res: Number(a.ajuste_('avisos.horaResumen')) || 8 }; });
   const tareas = [
     ['snapshot', 6, () => entorno.ejecutar('', a => a.snapshotDiario())],
     ['recordatorio', horas.rec, () => entorno.ejecutar('', a => a.recordatorioDaily())],
     ['avisoSM', horas.sm, () => entorno.ejecutar('', a => a.avisoDailySM())],
     ['acuerdos', horas.acu, () => entorno.ejecutar('', a => a.avisoAcuerdos())],
     ['respaldo', 2, () => respaldar(ctx, t.fecha)],
-    ['limpiezaAdjuntos', 3, () => limpiarAdjuntos(ctx)]
+    ['limpiezaAdjuntos', 3, () => limpiarAdjuntos(ctx)],
+    ['resumenDiario', horas.res, () => enviarResumenes(ctx, t.fecha)]
   ];
   const hechas = [];
   tareas.forEach(([nombre, hora, fn]) => {
@@ -539,6 +543,17 @@ function tareasPendientes(ctx, ahora) {
     }
   });
   return hechas;
+}
+
+/** Resumen diario por persona (solo de lunes a viernes; cada persona recibe uno, y solo si tiene pendientes). */
+function enviarResumenes(ctx, fecha) {
+  const dia = new Date(fecha + 'T12:00:00Z').getUTCDay();
+  if (dia === 0 || dia === 6) return 0;
+  let n = 0;
+  ctx.entorno.ejecutar('', a => a.usuariosResumen_()).forEach(email => {
+    try { if (ctx.entorno.ejecutar(email, a => a.resumenDiarioDe_()) > 0) n++; } catch (e) { console.error('Resumen', email, e.message); }
+  });
+  return n;
 }
 
 /** Borra archivos de /adjuntos que ya no tienen registro (respaldo o proyecto eliminado). */
@@ -572,4 +587,4 @@ if (require.main === module) {
   process.on('SIGTERM', cerrar); process.on('SIGINT', cerrar);
 }
 
-module.exports = { iniciar, crearApp, tareasPendientes, guardarClave, limpiarAdjuntos };
+module.exports = { iniciar, crearApp, tareasPendientes, guardarClave, limpiarAdjuntos, enviarResumenes };

@@ -1101,13 +1101,17 @@ function apiMisPendientes_() {
     const real = (Number(a.avanceReal) || 0) / 100;
     const ult = ultimos[a.id] || '';
     const diasSinReporte = ult ? Math.max(0, Calc.contarHabiles(Calc.addDays(ult, 1), hoy, cal)) : Calc.contarHabiles(ini, hoy, cal);
-    if (esperado - real > 0.0001 || diasSinReporte >= 3) {
+    // Por vencer: termina hoy o en los próximos 2 días hábiles; vencida: su fecha fin ya pasó
+    const limite = Calc.sumarHabiles(Calc.addDays(hoy, 1), 1, cal);
+    const vencida = !!fin && fin < hoy, porVencer = !!fin && fin >= hoy && fin <= limite;
+    if (esperado - real > 0.0001 || diasSinReporte >= 3 || vencida || porVencer) {
       actividades.push({ id: a.id, nombre: a.nombre, codigoEdt: a.codigoEdt, proyectoId: p.id, proyecto: p.nombre,
         avance: Number(a.avanceReal) || 0, esperado: Calc.round(esperado, 4), atrasada: esperado - real > 0.0001,
-        diasSinReporte: diasSinReporte, fin: fin });
+        diasSinReporte: diasSinReporte, fin: fin, vencida: vencida, porVencer: porVencer });
     }
   });
-  actividades.sort(function (a, b) { return (b.esperado * 100 - b.avance) - (a.esperado * 100 - a.avance); });
+  // Primero las vencidas, luego las por vencer, luego las más atrasadas
+  actividades.sort(function (a, b) { return (b.vencida - a.vencida) || (b.porVencer - a.porVencer) || ((b.esperado * 100 - b.avance) - (a.esperado * 100 - a.avance)); });
   const nombres = {};
   Db.all('Proyectos').forEach(function (p) { nombres[p.id] = p; });
   const abierto = function (p) { return p && p.estado === 'Activo'; };
