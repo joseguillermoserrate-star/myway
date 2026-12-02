@@ -57,6 +57,12 @@
     document.getElementById('toasts').appendChild(t);
     setTimeout(function () { t.remove(); }, tipo === 'error' ? 6000 : 3000);
   }
+  /** Foto de la persona (o sus iniciales si no tiene foto). */
+  function avatar(email, nombre, clase) {
+    const ini = String(nombre || email || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(function (x) { return x[0].toUpperCase(); }).join('');
+    return '<span class="' + (clase || 'avatar') + '" title="' + esc(nombre || email || '') + '">' + esc(ini) +
+      (email ? '<img src="/avatar?u=' + encodeURIComponent(String(email).toLowerCase()) + '" alt="" loading="lazy" onerror="this.remove()">' : '') + '</span>';
+  }
   function err(e) { toast(e.message || String(e), 'error'); }
 
   /**
@@ -266,22 +272,14 @@
         '<section class="saludo"><h1>' + (hora < 12 ? 'Buenos días' : hora < 19 ? 'Buenas tardes' : 'Buenas noches') + (nom ? ', ' + esc(nom) : '') + '</h1>' +
         '<p class="muted" style="margin:2px 0 0">' + esc(fechaHoy.charAt(0).toUpperCase() + fechaHoy.slice(1)) + ' · esto es lo que te toca hoy</p></section>' +
         '<section id="pendientes"></section>' +
-        '<div class="seccion-tit">Tus proyectos</div>' +
-        '<div class="modulos" style="margin:0;max-width:none;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))">' +
-          '<button class="modulo scrum" style="min-height:0" data-go="lista" data-p=\'{"tipo":"SCRUM"}\'>' +
-            '<div class="icono">⟳</div><h2>Scrum</h2>' +
-            '<div class="muted">Historias, backlog, sprints, tablero y daily.</div>' +
-            '<div class="cuenta"><b>' + r.SCRUM + '</b> proyecto' + (r.SCRUM === 1 ? '' : 's') + ' activo' + (r.SCRUM === 1 ? '' : 's') + '</div>' +
-          '</button>' +
-          '<button class="modulo trad" style="min-height:0" data-go="lista" data-p=\'{"tipo":"TRADICIONAL"}\'>' +
-            '<div class="icono">▤</div><h2>Tradicional</h2>' +
-            '<div class="muted">Cronograma, reporte de avance y curva S.</div>' +
-            '<div class="cuenta"><b>' + r.TRADICIONAL + '</b> proyecto' + (r.TRADICIONAL === 1 ? '' : 's') + ' activo' + (r.TRADICIONAL === 1 ? '' : 's') + '</div>' +
-          '</button>' +
-        '</div>' +
+        '<div class="seccion-tit">Tus proyectos <span class="small muted" style="font-weight:400">· ' +
+          '<a href="#" data-go="lista" data-p=\'{"tipo":"SCRUM"}\'>Scrum (' + r.SCRUM + ')</a> · ' +
+          '<a href="#" data-go="lista" data-p=\'{"tipo":"TRADICIONAL"}\'>Tradicional (' + r.TRADICIONAL + ')</a></span></div>' +
+        '<section id="misProyectos" class="card" style="padding:6px 16px"><div class="skeleton" style="height:60px"></div></section>' +
         '<section id="resumen" style="margin-top:28px"><div class="skeleton"></div></section>' +
         '<p class="muted small" style="text-align:center;margin-top:28px">Versión ' + esc(b.app.version) + '</p>';
       renderPendientes();
+      renderMisProyectos();
       return renderResumen();
     });
   };
@@ -482,6 +480,25 @@
         btn.onclick = enviar;
         inp.onkeydown = function (e) { if (e.key === 'Enter') enviar(); };
       });
+    }).catch(function () { box.innerHTML = ''; });
+  }
+
+  // ============================================================ Mi día: lista compacta de proyectos
+  function renderMisProyectos() {
+    const box = document.getElementById('misProyectos');
+    if (!box) return;
+    api('listProyectos', {}).then(function (lista) {
+      const act = (lista || []).filter(function (x) { return x.estado === 'Activo'; })
+        .sort(function (a, b) { const o = { rojo: 0, amarillo: 1, verde: 2 }; return ((o[(a.indicadores || {}).semaforo] ?? 3) - (o[(b.indicadores || {}).semaforo] ?? 3)); });
+      if (!act.length) { box.innerHTML = '<div class="muted small" style="padding:12px 0">Aún no participas en proyectos activos.</div>'; return; }
+      box.innerHTML = act.slice(0, 8).map(function (x) {
+        const ind = x.indicadores || {}, real = Math.round((ind.realPct || 0) * 100), plan = Math.round((ind.planPct || 0) * 100);
+        return '<a class="mp" href="#" data-go="proyecto" data-p=\'' + esc(JSON.stringify({ id: x.id })) + '\'>' +
+          '<span class="sem ' + esc(ind.semaforo || '') + '"><i></i></span>' +
+          '<span class="mp-n"><b>' + esc(x.nombre) + '</b><span class="small muted">' + esc(tipoNombre(x.tipo)) + ' · ' + esc(x.area || 'Sin área') + ' · fin ' + fmtFecha(x.fechaFinPlan) + '</span></span>' +
+          '<span class="mp-b"><span class="bar"><span style="width:' + Math.min(100, real) + '%"></span></span><span class="small muted">' + (ind.realPct != null ? real + '% real · plan ' + plan + '%' : 'sin línea base') + '</span></span>' +
+          '<span class="mp-r small muted">' + esc(x.miRol || '') + '</span></a>';
+      }).join('') + (act.length > 8 ? '<div class="small muted" style="padding:8px 0">y ' + (act.length - 8) + ' más</div>' : '');
     }).catch(function () { box.innerHTML = ''; });
   }
 
@@ -889,7 +906,7 @@
         (puede ? '<button class="primary" id="btnAddM">+ Agregar miembro</button>' : '') + '</div>' +
       '<div class="table-wrap"><table><thead><tr><th>Nombre</th><th>Correo</th><th style="min-width:190px">Rol</th><th>Dedicación</th><th>Disponibilidad</th>' + (puede ? '<th></th>' : '') + '</tr></thead><tbody>' +
         lista.map(function (m) {
-          return '<tr><td>' + esc(m.nombre) + (String(m.email) === String(pr.responsableEmail) ? ' <span class="tag">Responsable</span>' : '') + '</td><td class="small">' + esc(m.email) + '</td>' +
+          return '<tr><td style="white-space:nowrap">' + avatar(m.email, m.nombre) + ' ' + esc(m.nombre) + (String(m.email) === String(pr.responsableEmail) ? ' <span class="tag">Responsable</span>' : '') + '</td><td class="small">' + esc(m.email) + '</td>' +
             '<td>' + (puede ? '<select data-rol="' + esc(m.id) + '" data-email="' + esc(m.email) + '" data-ded="' + esc(m.dedicacionPct) + '">' + opciones(roles, m.rolProyecto) + '</select>'
               : esc(m.rolProyecto)) + (conteo[m.rolProyecto] > 1 ? '<div class="small muted">' + conteo[m.rolProyecto] + ' personas con este rol</div>' : '') + '</td>' +
             '<td>' + esc(m.dedicacionPct) + '%</td>' +
@@ -1373,7 +1390,7 @@
     avisoHistorico: avisoHistorico,
     go: go, api: api, tabs: TAB_RENDER, S: S,
     ui: { ayuda: ayuda, validarCampos: validarCampos, esc: esc, fmtFecha: fmtFecha, pct: pct, toast: toast, err: err, modal: modal, leerForm: leerForm,
-      opciones: opciones, el: el, cargarUsuarios: cargarUsuarios, semaforo: semaforo, barraAvance: barraAvance, debounce: debounce, respaldos: respaldos },
+      opciones: opciones, el: el, cargarUsuarios: cargarUsuarios, semaforo: semaforo, barraAvance: barraAvance, debounce: debounce, respaldos: respaldos, avatar: avatar },
     llevarAClaude: llevarAClaude
   };
   iniciar();

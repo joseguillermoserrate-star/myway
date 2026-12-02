@@ -55,11 +55,12 @@
     place-items: center; font-weight: 700; font-size: 12px; overflow: hidden; text-decoration: none; flex: none; border: 1px solid var(--border); }
   .av img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
-  .layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); align-items: start; max-width: 1480px; margin: 0 auto; }
+  .layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); align-items: start; }
   .side { position: sticky; top: 53px; align-self: start; padding: 20px 12px; display: flex; flex-direction: column; gap: 2px; min-height: calc(100vh - 53px); }
   .side button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: none; background: none; padding: 9px 12px;
     border-radius: 10px; color: var(--text); font-size: 14px; }
-  .side button i { font-style: normal; width: 20px; text-align: center; color: var(--muted); }
+  .side button i { font-style: normal; width: 20px; display: grid; place-items: center; color: var(--muted); }
+  .side button svg { width: 18px; height: 18px; }
   .side button:hover { background: var(--primary-soft); }
   .side button.on { background: var(--primary-soft); color: var(--primary); font-weight: 600; }
   .side button.on i { color: var(--primary); }
@@ -74,7 +75,7 @@
   .seccion-tit { font-size: 15px; font-weight: 600; margin: 28px 0 12px; }
   .alDia { display: flex; align-items: center; gap: 12px; padding: 18px; }
   .alDia b { font-size: 15px; } .alDia i { font-style: normal; width: 36px; height: 36px; border-radius: 50%; background: #dcfce7; color: var(--verde); display: grid; place-items: center; font-size: 18px; }
-  main { max-width: 1200px; margin: 0 auto; padding: 24px; min-width: 0; }
+  main { max-width: 1400px; margin: 0; padding: 24px 32px; min-width: 0; width: 100%; }
   .crumbs { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; margin-bottom: 12px; }
   .crumbs a { cursor: pointer; text-decoration: none; }
   .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
@@ -152,7 +153,8 @@
   .kcard .kt { font-size: 13px; line-height: 1.35; }
   .kcard .kf { display: flex; gap: 6px; align-items: center; margin-top: 8px; font-size: 11px; color: var(--muted); flex-wrap: wrap; }
   .pts { display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--scrum-soft); color: var(--scrum); font-weight: 700; font-size: 11px; }
-  .avatar { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--primary); color: #fff; font-size: 10px; font-weight: 700; }
+  .avatar { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--primary); color: #fff; font-size: 10px; font-weight: 700; position: relative; overflow: hidden; vertical-align: middle; flex: none; }
+  .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .dor { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
   .dor.Lista { background: #dcfce7; color: #166534; } .dor.Borrador { background: #eef2f7; color: var(--muted); }
   .dor.Falta { background: #fef3c7; color: #92400e; }
@@ -316,4 +318,26 @@
     table.asig td[data-l]::before { content: attr(data-l); font-size: 11px; color: var(--muted); }
     table.asig select, table.asig input[type=date] { width: 100%; }
   }
+</style>
+<style>
+  /* 4. aviso de costo dentro del diagnóstico */
+  .diag-nota { margin-top: 10px; padding-top: 8px; border-top: 1px dashed rgba(15, 23, 42, .15); font-size: 13px; color: #9a3412; }
+  /* 5. menú de la cuenta */
+  .topbar .user { display: none; }
+  .menu-u { position: relative; }
+  .menu-u .av { cursor: pointer; padding: 0; font: inherit; font-weight: 700; font-size: 12px; position: relative; }
+  .menu-u .av img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .menu-u-lista { position: absolute; right: 0; top: calc(100% + 8px); background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, .14); min-width: 220px; padding: 6px; z-index: 40; display: flex; flex-direction: column; }
+  .menu-u-lista[hidden] { display: none; }
+  .menu-u-lista a { padding: 9px 12px; border-radius: 8px; color: var(--text); text-decoration: none; font-size: 14px; }
+  .menu-u-lista a:hover { background: var(--primary-soft); }
+  .menu-u-nombre { padding: 8px 12px 10px; font-weight: 600; font-size: 13px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+  /* 6. lista de proyectos en Mi día */
+  .mp { display: grid; grid-template-columns: 16px minmax(0, 1fr) 220px 140px; gap: 14px; align-items: center; padding: 12px 0; border-bottom: 1px solid #f1f5f9; color: inherit; text-decoration: none; }
+  .mp:last-child { border-bottom: 0; }
+  .mp:hover b { color: var(--primary-2); }
+  .mp-n { display: grid; min-width: 0; } .mp-n b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mp-b { display: grid; gap: 4px; } .mp-r { text-align: right; }
+  @media (max-width: 720px) { .mp { grid-template-columns: 16px 1fr; } .mp-b, .mp-r { display: none; } main { padding: 16px; } }
 </style>

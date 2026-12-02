@@ -109,7 +109,7 @@ function crearEntorno(op) {
   const todos = fs.readdirSync(op.dirApp).filter(f => f.endsWith('.gs'));
   const archivos = ORDEN.filter(f => todos.includes(f)).concat(todos.filter(f => !ORDEN.includes(f)));
   const codigo = archivos.map(f => fs.readFileSync(path.join(op.dirApp, f), 'utf8')).join('\n;\n') +
-    '\n;globalThis.__app = { api, setup, Db, Auth, APP, SCHEMA, ajuste_, snapshotDiario, recordatorioDaily, avisoDailySM, avisoAcuerdos, conectorEjecutar_, avisosPorToken, avisosCambiar, enlaceAvisos_, archivosAdjuntosVigentes, usuariosResumen_, resumenDiarioDe_ };';
+    '\n;globalThis.__app = { api, setup, Db, Auth, APP, SCHEMA, ajuste_, snapshotDiario, recordatorioDaily, avisoDailySM, avisoAcuerdos, conectorEjecutar_, avisosPorToken, avisosCambiar, enlaceAvisos_, archivosAdjuntosVigentes, usuariosResumen_, resumenDiarioDe_, nombreUsuario_ };';
   vm.runInContext(codigo, ctx, { filename: 'myway.gs' });
   const app = ctx.__app;
 
