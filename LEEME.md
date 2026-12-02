@@ -163,3 +163,19 @@ Revisión de la experiencia tras las funciones nuevas:
 - Barra superior: solo la foto, con un menú (Mi cuenta y foto, Excel para administradores, Salir).
 - «Mi día»: lista compacta de tus proyectos activos con semáforo y avance, en lugar de las tarjetas grandes.
 - Íconos de línea en el menú lateral.
+
+## Más fácil de usar y respaldo externo (v3.16.0)
+- **Copiar la estructura de otro proyecto** al crear uno nuevo (campo «Copiar la estructura de otro proyecto»):
+  - Tradicional: fases, actividades (fechas acomodadas a la nueva fecha de inicio, en días hábiles), pesos, predecesoras y pendientes sin marcar.
+  - Scrum: épicas e historias aprobadas del backlog.
+  - Nunca copia responsables, avances, sprints, respaldos ni historial. Solo entre proyectos del mismo tipo que la persona puede ver.
+- **Actividad más simple:** solo se pide el nombre y las fechas (el fin se sugiere a 7 días). La fase es opcional: si no hay, se crea «General». Personas de apoyo, hito, peso y predecesoras están en «Más opciones».
+- **Pantallas vacías con guía** y botón que lleva al lugar (Cronograma, Backlog, Sprints).
+- **Errores con solución:** los errores frecuentes dicen qué hacer y, si aplica, tienen un botón que lleva a la pestaña correcta.
+- **Alerta de semáforo:** un mensaje al grupo de Telegram o Google Chat cuando el proyecto cambia de color (después de la foto diaria de las 6:00), con el enlace al dashboard. Se apaga en Ajustes → Parámetros → Avisos.
+- **Respaldo externo cifrado (opcional):** cada día, después del respaldo local de las 2:00, arma la base, `/data/adjuntos` y `/data/avatares`, los comprime, los cifra (AES-256-GCM) y los sube a un almacenamiento compatible con S3 (Cloudflare R2, Backblaze B2, Wasabi, AWS S3). Variables:
+  - `RESPALDO_S3_URL` (por ejemplo `https://<cuenta>.r2.cloudflarestorage.com`), `RESPALDO_S3_BUCKET`, `RESPALDO_S3_ACCESS_KEY`, `RESPALDO_S3_SECRET_KEY`
+  - `RESPALDO_CLAVE`: clave de cifrado (guárdala fuera del servidor: sin ella no se puede restaurar)
+  - Opcionales: `RESPALDO_S3_REGION` (por defecto `auto`), `RESPALDO_S3_PREFIJO` (por defecto `myway/`)
+  - El estado del último respaldo externo se ve en `/salud`. La retención se configura en el propio almacenamiento (regla de ciclo de vida).
+  - Restaurar: `node scripts/restaurar-respaldo.js <archivo.mwbk> <carpeta>`.

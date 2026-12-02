@@ -223,6 +223,56 @@ function validarProyecto_(d) {
   if (!Calc.contarHabiles(d.fechaInicio, d.fechaFinPlan, cal)) throw new Error('El rango de fechas no tiene días hábiles.');
 }
 
+/**
+ * Copia la estructura de un proyecto a otro recién creado.
+ * Tradicional: fases, actividades (fechas desplazadas a la nueva fecha de inicio, a días hábiles) y sus pendientes.
+ * Scrum: épicas e historias del backlog (sin sprint ni responsable).
+ * Nunca copia avances, responsables, respaldos ni historial.
+ */
+function copiarEstructura_(tx, origen, destino) {
+  const dia = 86400000;
+  const desplazar = function (fecha, cal) {
+    if (!fecha) return '';
+    const dif = Math.round((new Date(fecha + 'T12:00:00Z') - new Date(origen.fechaInicio + 'T12:00:00Z')) / dia);
+    let f = Calc.addDays(destino.fechaInicio, Math.max(0, dif)), guard = 0;
+    while (!Calc.esHabil(f, cal) && guard++ < 30) f = Calc.addDays(f, 1);
+    return f;
+  };
+  if (origen.tipo === 'SCRUM') {
+    const mapaEp = {};
+    Db.where('Epicas', { proyectoId: origen.id }).forEach(function (e) {
+      mapaEp[e.id] = tx.insert('Epicas', { proyectoId: destino.id, nombre: e.nombre, descripcion: e.descripcion, orden: e.orden, estado: e.estado }).id;
+    });
+    Db.where('Historias', { proyectoId: origen.id }).filter(function (h) { return h.aprobada; })
+      .sort(function (a, b) { return (Number(a.orden) || 0) - (Number(b.orden) || 0); })
+      .forEach(function (h, i) {
+        tx.insert('Historias', {
+          proyectoId: destino.id, epicaId: mapaEp[h.epicaId] || '', titulo: h.titulo, como: h.como, quiero: h.quiero, para: h.para,
+          criterios: h.criterios, prioridad: h.prioridad, orden: i + 1, puntos: h.puntos, release: h.release, codigo: h.codigo,
+          estado: 'Planificado', origen: 'MANUAL', vecesArrastrada: 0, aprobada: true, aprobadaPor: Auth.email(), creadoPor: Auth.email()
+        });
+      });
+    return;
+  }
+  const cal = calendarioProyecto_(destino);
+  const mapaFase = {};
+  Db.where('Fases', { proyectoId: origen.id }).sort(function (a, b) { return (a.orden || 0) - (b.orden || 0); }).forEach(function (f) {
+    mapaFase[f.id] = tx.insert('Fases', { proyectoId: destino.id, nombre: f.nombre, orden: f.orden, codigoEdt: f.codigoEdt }).id;
+  });
+  Db.where('Actividades', { proyectoId: origen.id }).filter(function (a) { return a.estado !== 'Suspendida' && mapaFase[a.faseId]; })
+    .forEach(function (a) {
+      const nueva = tx.insert('Actividades', {
+        proyectoId: destino.id, faseId: mapaFase[a.faseId], codigoEdt: a.codigoEdt, orden: a.orden, nombre: a.nombre,
+        fechaInicioPlan: desplazar(a.fechaInicioPlan, cal), fechaFinPlan: desplazar(a.fechaFinPlan, cal),
+        pesoManual: a.pesoManual, esHito: a.esHito, predecesoras: a.predecesoras, presupuesto: a.presupuesto,
+        avanceReal: 0, estado: 'No iniciada', origen: 'PLAN'
+      });
+      Db.where('PendientesActividad', { actividadId: a.id }).forEach(function (pe) {
+        tx.insert('PendientesActividad', { actividadId: nueva.id, proyectoId: destino.id, descripcion: pe.descripcion, hecha: false, orden: pe.orden });
+      });
+    });
+}
+
 function apiSaveProyecto_(p) {
   const u = Auth.requireUser();
   const d = p.proyecto || {};
@@ -271,8 +321,13 @@ function apiSaveProyecto_(p) {
     if (tipo !== 'SCRUM') { datos.duracionSprintDias = ''; datos.facilitadorEmail = ''; }
     validarProyecto_(datos);
     datos.creadoPor = u.email;
+    // Copiar la estructura de otro proyecto del mismo tipo (sin avances, personas ni respaldos)
+    const origen = d.copiarDe ? Db.get('Proyectos', String(d.copiarDe)) : null;
+    if (d.copiarDe && (!origen || !Auth.canView(origen.id))) throw new Error('No encontramos el proyecto a copiar o no tienes acceso a él.');
+    if (origen && origen.tipo !== tipo) throw new Error('Solo se puede copiar la estructura de un proyecto del mismo tipo.');
     return Db.tx(function (tx) {
       const pr = tx.insert('Proyectos', datos);
+      if (origen) copiarEstructura_(tx, origen, pr);
       const rolResp = rolPrincipal_(tipo);
       tx.insert('Miembros', { proyectoId: pr.id, email: datos.responsableEmail, rolProyecto: rolResp, dedicacionPct: 100, activo: true });
       if (datos.facilitadorEmail && datos.facilitadorEmail !== datos.responsableEmail) {

@@ -645,7 +645,7 @@
           return '<div class="blrow" style="grid-template-columns:110px minmax(0,1fr) 150px 120px" data-s="' + esc(s.id) + '"><b>' + esc(s.nombre) + '</b>' +
             '<div style="min-width:0"><div class="small">' + f(s.fechaInicio) + ' → ' + f(s.fechaFin) + '</div><div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (s.objetivo ? '🎯 ' + esc(s.objetivo) : '') + '</div></div>' +
             '<span class="small">' + pts + '</span><span>' + est + '</span></div>';
-        }).join('') + '</div>' : '<div class="card empty"><h3>Aún no hay sprints</h3><p>Se crean de una vez según la fecha de inicio, la fecha fin y la duración del sprint.</p></div>');
+        }).join('') + '</div>' : '<div class="card empty"><h3>Aún no hay sprints</h3><p>Se crean de una vez según la fecha de inicio, la fecha fin y la duración del sprint. Usa el botón «Agregar sprints hasta la fecha fin» de arriba.</p></div>');
       on('btnGen', function () {
         A.api('generarSprints', { proyectoId: pid }).then(function (r) { U.toast(r.length + ' sprint(s) creados', 'ok'); recargar(pid, 'sprints'); }).catch(U.err);
       });
@@ -814,7 +814,7 @@
   A.tabs['SCRUM.asignar'] = function (body, det) {
     const pid = det.proyecto.id;
     return A.api('getAsignaciones', { proyectoId: pid, sprintId: A.S.params.sprintId || '' }).then(function (d) {
-      if (!d.sprint) { body.innerHTML = '<div class="card empty"><h3>Aún no hay un sprint para asignar</h3><p>Crea o inicia un sprint en la pestaña Sprints.</p></div>'; return; }
+      if (!d.sprint) { body.innerHTML = '<div class="card empty"><h3>Aún no hay un sprint para asignar</h3><p>Primero crea los sprints y pasa historias del backlog al sprint.</p><button class="primary" data-ir-tab="sprints">Ir a Sprints</button></div>'; return; }
       const ed = d.puedeAsignar;
       const opts = function (sel, vacio) { return '<option value="">' + vacio + '</option>' + d.equipo.map(function (m) { return '<option value="' + esc(m.email) + '"' + (m.email === sel ? ' selected' : '') + '>' + esc(m.nombre || m.email) + '</option>'; }).join(''); };
       const maxC = Math.max.apply(null, d.carga.map(function (c) { return c.abiertas + c.hechas; }).concat([1]));
@@ -840,7 +840,7 @@
                 '<td data-l="Programada">' + (ed ? '<input type="date" data-campo="fechaPlan" data-t="' + esc(t.id) + '" data-h="' + esc(h.id) + '" value="' + esc(t.fechaPlan || '') + '" min="' + esc(d.sprint.fechaInicio) + '" max="' + esc(d.sprint.fechaFin) + '">' : (t.fechaPlan ? f(t.fechaPlan) : '—')) + '</td></tr>';
             }).join('') + '</tbody></table>' : '<p class="small muted">Esta historia aún no tiene tareas.</p>') +
             (ed ? '<div style="display:flex;gap:6px;margin-top:8px"><input type="text" data-nueva="' + esc(h.id) + '" placeholder="Nueva tarea para esta historia y Enter" maxlength="300"><button data-add="' + esc(h.id) + '">Agregar</button></div>' : '') + '</div>';
-        }).join('') : '<div class="card empty"><h3>Este sprint no tiene historias</h3><p>Asígnalas desde el Backlog.</p></div>') +
+        }).join('') : '<div class="card empty"><h3>Este sprint no tiene historias</h3><p>Elige en el Backlog qué historias entran a este sprint.</p><button class="primary" data-ir-tab="backlog">Ir al Backlog</button></div>') +
         (ed ? '' : '<p class="small muted">Solo el Product Owner, el Scrum Master o el líder reparten tareas.</p>');
       const recarga = function () { return A.tabs['SCRUM.asignar'](body, det); };
       document.getElementById('selSprA').onchange = function () { A.S.params.sprintId = this.value; recarga(); };
@@ -866,7 +866,7 @@
     const pid = det.proyecto.id;
     return A.api('getDaily', { proyectoId: pid, sprintId: A.S.params.sprintId || '' }).then(function (d) {
       if (!d.sprint) {
-        body.innerHTML = '<div class="card empty"><h3>El daily empieza con el primer sprint</h3><p>Inicia un sprint en la pestaña Sprints.</p></div>';
+        body.innerHTML = '<div class="card empty"><h3>El daily empieza con el primer sprint</h3><p>Cuando el líder inicie un sprint, aquí registrarás cada día qué hiciste y qué harás.</p><button data-ir-tab="sprints">Ver los sprints</button></div>';
         return;
       }
       const s = d.sprint, enCurso = s.estado === 'Activo';

@@ -383,6 +383,22 @@ const TODOS = '1,2,3,4,5,6,7'; // todos los días hábiles: fechas exactas en la
   assert.equal((await av('/avatar', { body: Buffer.concat([jpg, Buffer.alloc(400000, 1), Buffer.from([0xFF, 0xD9])]) })).status >= 400, true); ok('una foto de más de 300 KB se rechaza');
   assert((await (await av('/avatar/quitar')).json()).ok); assert.equal((await web('/avatar')).status, 404); ok('quitar la foto la borra');
 
+  // ---- Copiar la estructura de un proyecto al crear otro
+  {
+    const copia = await proyecto({ tipo: 'TRADICIONAL', nombre: 'Obra copiada', fechaInicio: dia(30), fechaFinPlan: dia(60), copiarDe: pto.id });
+    const cOrig = await api('getCronograma', { proyectoId: pto.id }), cNue = await api('getCronograma', { proyectoId: copia.id });
+    assert.equal(cNue.fases.length, cOrig.fases.length); assert.equal(cNue.actividades.length, cOrig.actividades.filter(a => a.estado !== 'Suspendida').length); ok('se copian las fases y actividades');
+    const aO = cOrig.actividades.find(a => a.nombre === 'Montar módulo'), aN = cNue.actividades.find(a => a.nombre === 'Montar módulo');
+    assert(aN.fechaInicioPlan >= dia(30) && aN.fechaInicioPlan > aO.fechaInicioPlan); ok('las fechas se acomodan a la nueva fecha de inicio');
+    assert(!aN.responsableEmail && (Number(aN.avanceReal) || 0) === 0 && !(aN.apoyo || []).length); ok('no se copian responsables, apoyo ni avance');
+    assert(aN.pendientes.length === aO.pendientes.length && aN.pendientes.every(x => !x.hecha && !x.responsableEmail)); ok('se copian los pendientes, todos sin marcar y sin responsable');
+    assert.equal(aN.adjuntos || 0, 0); ok('no se copian los respaldos');
+    const sc2 = await proyecto({ tipo: 'SCRUM', nombre: 'Scrum copiado', fechaInicio: dia(30), fechaFinPlan: dia(80), duracionSprintDias: 10, copiarDe: pc.id });
+    const bO = await api('getBacklog', { proyectoId: pc.id }), bN = await api('getBacklog', { proyectoId: sc2.id });
+    const hsN = bN.historias || bN; const hsO = (bO.historias || bO).filter(h => h.aprobada);
+    assert.equal(hsN.length, hsO.length); assert(hsN.every(h => !h.sprintId && !h.responsableEmail && h.estado === 'Planificado')); ok('Scrum: se copia el backlog sin sprints ni responsables');
+    await falla('saveProyecto', { proyecto: { tipo: 'SCRUM', nombre: 'Tipo cruzado', responsableEmail: ADMIN, fechaInicio: dia(1), fechaFinPlan: dia(20), copiarDe: pto.id } }, /mismo tipo/); ok('no se copia entre tipos distintos');
+  }
   // Aislamiento: quien no es del proyecto no ve ni agrega respaldos
   await api('saveUsuario', { email: 'ajeno@empresa.com', nombre: 'Ajeno', rolGlobal: 'Usuario', activo: true });
   const enl2 = await api('agregarEnlace', { proyectoId: pto.id, itemTipo: 'ACTIVIDAD', itemId: actv.id, url: 'https://drive.google.com/aislado' });

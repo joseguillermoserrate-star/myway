@@ -63,7 +63,38 @@
     return '<span class="' + (clase || 'avatar') + '" title="' + esc(nombre || email || '') + '">' + esc(ini) +
       (email ? '<img src="/avatar?u=' + encodeURIComponent(String(email).toLowerCase()) + '" alt="" loading="lazy" onerror="this.remove()">' : '') + '</span>';
   }
-  function err(e) { toast(e.message || String(e), 'error'); }
+  /** Errores frecuentes: además del mensaje, qué hacer y (si aplica) un botón que lleva al lugar. */
+  const AYUDA_ERRORES = [
+    [/faltan \d+ pendiente/i, 'Abre la actividad en el Cronograma y marca los pendientes que ya terminaste.', 'cronograma', 'Ir al Cronograma'],
+    [/proyecto est[aá] cerrado/i, 'Si necesitas cambiar algo, pídele al administrador que lo reabra.'],
+    [/solo los miembros|no eres miembro/i, 'Pídele al líder del proyecto que te agregue en Más → Equipo.'],
+    [/tu rol|no tienes permiso|solo para administradores|solo el product owner/i, 'Esta acción la hace el líder del proyecto o un administrador. Pídesela a él.'],
+    [/l[ií]nea base: sus fechas|nueva versi[oó]n de la l[ií]nea base/i, 'Para mover fechas, solicita una nueva versión de la línea base.', 'lineaBase', 'Ir a Línea base'],
+    [/no hay un sprint|inicia un sprint|sprint en curso/i, 'Revisa los sprints del proyecto.', 'sprints', 'Ir a Sprints'],
+    [/sesi[oó]n termin/i, 'Vuelve a ingresar con tu correo y contraseña.']
+  ];
+  /** Suma días a una fecha aaaa-mm-dd. */
+  function sumarDias(f, n) { const d = new Date(f + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().substring(0, 10); }
+  function err(e) {
+    const msg = e && e.message ? e.message : String(e);
+    const ay = AYUDA_ERRORES.filter(function (x) { return x[0].test(msg); })[0];
+    if (!ay) { toast(msg, 'error'); return; }
+    const t = el('<div class="toast error"><div>' + esc(msg) + '</div><div class="toast-ayuda">' + esc(ay[1]) + '</div>' +
+      (ay[2] && document.querySelector('[data-tab="' + ay[2] + '"]') ? '<button class="toast-btn">' + esc(ay[3]) + '</button>' : '') + '</div>');
+    const b = t.querySelector('.toast-btn');
+    if (b) b.onclick = function () { irTab(ay[2]); t.remove(); };
+    document.getElementById('toasts').appendChild(t);
+    setTimeout(function () { t.remove(); }, 10000);
+  }
+  /** Lleva a una pestaña del proyecto abierto (o a Más). */
+  function irTab(tab) {
+    const b = document.querySelector('[data-tab="' + tab + '"]');
+    if (b) b.click();
+  }
+  document.addEventListener('click', function (e) {
+    const b = e.target.closest && e.target.closest('[data-ir-tab]');
+    if (b) { e.preventDefault(); irTab(b.getAttribute('data-ir-tab')); }
+  });
 
   /**
    * Valida en el navegador los campos marcados como required / min / max / fecha
@@ -231,7 +262,7 @@
   }
   /** Resalta en el menú lateral dónde está la persona. */
   function marcarMenu() {
-    const t = S.vista === 'lista' ? 'lista:' + (S.params.tipo || '') : (S.vista === 'proyecto' || S.vista === 'proyectoForm') && S.ultimoTipo ? 'lista:' + S.ultimoTipo : S.vista;
+    const t = S.vista === 'lista' ? 'lista:' + (S.params.tipo || '') : (S.vista === 'proyecto' || S.vista === 'formProyecto') && S.ultimoTipo ? 'lista:' + S.ultimoTipo : S.vista;
     document.querySelectorAll('#side [data-nav]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-nav') === t); });
   }
   const t0Splash = Date.now();
@@ -680,6 +711,9 @@
           (esScrum ? '<div><label>Duración del sprint (días hábiles) *' + ayuda('Recomendado: 5 (una semana) a 10 (dos semanas).') + '</label><input type="number" name="duracionSprintDias" min="1" max="30" required value="' + esc(pr.duracionSprintDias) + '"></div>' +
             '<div><label>Scrum Master</label><select name="facilitadorEmail">' + opciones(usuariosOpts(), pr.facilitadorEmail, true) + '</select></div>' : '') +
         '</div>' +
+        (!editar ? '<div class="form" style="margin-top:14px"><div class="full"><label>Copiar la estructura de otro proyecto (opcional)' +
+          ayuda(esScrum ? 'Copia las épicas y las historias del backlog. No copia sprints, responsables ni avances.' : 'Copia las fases, las actividades con sus duraciones y los pendientes de cada actividad. Las fechas se acomodan a la nueva fecha de inicio. No copia responsables, avances ni respaldos.') +
+          '</label><select name="copiarDe" id="copiarDe"><option value="">No, empezar de cero</option></select></div></div>' : '') +
         '<details class="seccion" style="margin-top:18px"' + (pr.modRiesgos || pr.modCostos ? ' open' : '') + '><summary>Módulos opcionales<span class="muted">Actívalos solo si el proyecto los necesita</span></summary><div class="cuerpo"><div class="form">' +
           '<div class="full"><label class="check"><input type="checkbox" name="modRiesgos"' + (pr.modRiesgos ? ' checked' : '') + '> <b>Riesgos</b>: registrar riesgos antes de que ocurran (probabilidad, impacto y respuesta)</label></div>' +
           '<div class="full"><label class="check"><input type="checkbox" name="modCostos"' + (pr.modCostos ? ' checked' : '') + '> <b>Costos</b>: presupuesto, gastos reales y valor ganado (índice de costo)</label></div>' +
@@ -728,6 +762,10 @@
       });
       fp.querySelectorAll('[name=fechaInicio],[name=fechaFinPlan],[name=usaFeriados]').forEach(function (i) { i.onchange = actualizarDias; });
       actualizarDias();
+      const selCopia = document.getElementById('copiarDe');
+      if (selCopia) api('listProyectos', { tipo: tipo, incluirArchivados: true }).then(function (l) {
+        (l || []).forEach(function (x) { const o = document.createElement('option'); o.value = x.id; o.textContent = x.nombre + ' (' + x.id + ', ' + x.estado + ')'; selCopia.appendChild(o); });
+      }).catch(function () { /* sin lista: se puede crear igual */ });
 
       const lpc = document.getElementById('lnkProbarChat');
       if (lpc) lpc.onclick = function (e) { e.preventDefault(); api('probarChat', { proyectoId: pr.id }).then(function (r) { toast('Mensaje enviado a ' + ((r && r.enviados) || []).join(' y '), 'ok'); }).catch(err); };
@@ -771,7 +809,7 @@
         this.disabled = true;
         const btn = this;
         api('saveProyecto', { proyecto: f }).then(function (r) {
-          toast(editar ? 'Proyecto actualizado' : 'Proyecto creado', 'ok');
+          toast(editar ? 'Proyecto actualizado' : (f.copiarDe ? 'Proyecto creado con la estructura copiada' : 'Proyecto creado'), 'ok');
           go('proyecto', { id: r.id });
         }).catch(function (e) { btn.disabled = false; err(e); });
       };
@@ -1390,7 +1428,7 @@
     avisoHistorico: avisoHistorico,
     go: go, api: api, tabs: TAB_RENDER, S: S,
     ui: { ayuda: ayuda, validarCampos: validarCampos, esc: esc, fmtFecha: fmtFecha, pct: pct, toast: toast, err: err, modal: modal, leerForm: leerForm,
-      opciones: opciones, el: el, cargarUsuarios: cargarUsuarios, semaforo: semaforo, barraAvance: barraAvance, debounce: debounce, respaldos: respaldos, avatar: avatar },
+      opciones: opciones, el: el, cargarUsuarios: cargarUsuarios, semaforo: semaforo, barraAvance: barraAvance, debounce: debounce, respaldos: respaldos, avatar: avatar, irTab: irTab, sumarDias: sumarDias },
     llevarAClaude: llevarAClaude
   };
   iniciar();

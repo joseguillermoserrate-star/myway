@@ -11,7 +11,7 @@
 
 const APP = {
   NOMBRE: 'MyWay',
-  VERSION: '3.15.0',
+  VERSION: '3.16.0',
   TZ: 'America/La_Paz',
   PROP_SPREADSHEET_ID: 'SPREADSHEET_ID',
   CACHE_SEG: 300, // 5 min para catálogos
@@ -86,6 +86,7 @@ const AJUSTES_DEF = [
   { clave: 'acuerdos.recordatorio', grupo: 'Acuerdos', tipo: 'bool', defecto: true, nombre: 'Avisar por el grupo del proyecto (Telegram o Google Chat) los acuerdos que vencen hoy o mañana y los vencidos' },
   { clave: 'acuerdos.horaAviso', grupo: 'Acuerdos', tipo: 'hora', defecto: 9, nombre: 'Hora del aviso de acuerdos' },
   { clave: 'avisos.correo', grupo: 'Avisos', tipo: 'bool', defecto: true, nombre: 'Enviar avisos por correo. Encendido: cada persona recibe como máximo un correo al día con sus pendientes. Apagado: no se envía ningún correo de avisos; todo se ve en la app y en el grupo de Telegram del proyecto' },
+  { clave: 'avisos.semaforo', grupo: 'Avisos', tipo: 'bool', defecto: true, nombre: 'Avisar al grupo de Telegram o Google Chat del proyecto cuando su semáforo cambia de color (un mensaje, solo cuando cambia)' },
   { clave: 'avisos.horaResumen', grupo: 'Avisos', tipo: 'hora', defecto: 8, nombre: 'Hora del correo diario (de lunes a viernes)' },
   { clave: 'seguridad.dominios', grupo: 'Seguridad', tipo: 'texto', defecto: '', nombre: 'Dominios de correo permitidos para usuarios (separados por coma; vacío = cualquiera)' },
   { clave: 'conector.activo', grupo: 'Conector de Claude', tipo: 'bool', defecto: false, nombre: 'Permitir que cada usuario conecte su Claude a sus proyectos' },

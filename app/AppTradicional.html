@@ -51,7 +51,7 @@
           '<div class="muted small">' + c.actividades.length + ' actividades' + (lb ? ' · línea base v' + lb.version + ', fin ' + f(lb.fechaFin) : '') + '</div></div>' +
           '<div class="btn-row"><button class="link" id="btnMas">' + (mas ? 'Menos columnas' : 'Más columnas') + '</button>' +
           (g ? '<button id="btnImp">Importar de Excel</button><button id="btnFase">+ Fase</button>' +
-            (c.fases.length ? '<button class="primary" id="btnAct">+ Actividad</button>' : '') : '') + '</div></div>' +
+            '<button class="primary" id="btnAct">+ Actividad</button>' : '') + '</div></div>' +
         (c.fases.length ? '<div class="table-wrap"><table><thead><tr><th style="width:52px">EDT</th><th>Actividad</th><th>Responsable</th><th>Plan</th>' +
           (mas ? '<th>Días</th><th>Peso</th>' : '') + '<th style="min-width:140px">Avance</th><th>Estado</th></tr></thead><tbody>' +
           c.fases.map(function (fa) {
@@ -71,8 +71,8 @@
                   '<td>' + miniAvance(a.avanceReal || 0, a.esperadoPct, a.atrasada) + '</td><td>' + estadoTag(a) + '</td></tr>';
               }).join('') + (acts.length ? '' : '<tr><td></td><td colspan="' + (nCols - 1) + '" class="muted small">Sin actividades.</td></tr>');
           }).join('') + '</tbody></table></div>'
-          : '<div class="empty"><h3>Arma tu cronograma</h3><p>Crea una fase y sus actividades, o impórtalas desde Excel.</p>' +
-            (g ? '<div class="btn-row" style="justify-content:center;margin-top:12px"><button id="btnImp2">Importar de Excel</button><button class="primary" id="btnFase2">Crear la primera fase</button></div>' : '') + '</div>') +
+          : '<div class="empty"><h3>Arma tu cronograma</h3><p>' + (g ? 'Empieza por la primera actividad: solo necesitas su nombre y sus fechas. Las fases son opcionales.' : 'El jefe de proyecto todavía no cargó las actividades.') + '</p>' +
+            (g ? '<div class="btn-row" style="justify-content:center;margin-top:12px"><button id="btnImp2">Importar de Excel</button><button id="btnFase2">Crear una fase</button><button class="primary" id="btnAct2">+ Primera actividad</button></div>' : '') + '</div>') +
         '</div>';
 
       const on = function (id, fn) { const b = document.getElementById(id); if (b) b.onclick = fn; };
@@ -86,6 +86,7 @@
       on('btnFase', function () { modalFase(pid, null); }); on('btnFase2', function () { modalFase(pid, null); });
       on('btnImp', function () { modalImportar(pid); }); on('btnImp2', function () { modalImportar(pid); });
       on('btnAct', function () { modalActividad(c, null); });
+      on('btnAct2', function () { modalActividad(c, null); });
       body.querySelectorAll('[data-fase]').forEach(function (tr) {
         tr.onclick = function () { modalFase(pid, c.fases.filter(function (x) { return x.id === tr.getAttribute('data-fase'); })[0], !(porFase[tr.getAttribute('data-fase')] || []).length); };
       });
@@ -115,17 +116,18 @@
     const m = U.modal(a ? a.codigoEdt + ' · ' + a.nombre : 'Nueva actividad',
       '<div class="form">' +
         '<div class="full"><label>Actividad *</label><input type="text" name="nombre" maxlength="200" required value="' + esc(a && a.nombre) + '"></div>' +
-        '<div><label>Fase *</label><select name="faseId" required>' + U.opciones(c.fases.map(function (x) { return { v: x.id, t: x.codigoEdt + '. ' + x.nombre }; }), a ? a.faseId : c.fases[c.fases.length - 1].id) + '</select></div>' +
+        (c.fases.length ? '<div><label>Fase</label><select name="faseId">' + U.opciones(c.fases.map(function (x) { return { v: x.id, t: x.codigoEdt + '. ' + x.nombre }; }), a ? a.faseId : c.fases[c.fases.length - 1].id) + '</select></div>' : '') +
         '<div><label>Responsable</label><select name="responsableEmail">' + U.opciones(resp, a && a.responsableEmail, true) + '</select></div>' +
+        '<div><label>Inicio *</label><input type="date" name="fechaInicioPlan" required value="' + esc(a ? a.fechaInicioPlan : c.hoy) + '"></div>' +
+        '<div><label>Fin *</label><input type="date" name="fechaFinPlan" required data-despues="fechaInicioPlan" value="' + esc(a ? a.fechaFinPlan : U.sumarDias(c.hoy, 7)) + '"></div>' +
+      '</div>' +
+      '<details class="seccion"' + (a && ((a.apoyo || []).length || a.esHito) ? ' open' : '') + '><summary>Más opciones<span class="muted">apoyo, hito, peso, predecesoras</span></summary><div class="cuerpo"><div class="form">' +
         '<div class="full"><label>Personas de apoyo' + U.ayuda('Además del responsable, otras personas que trabajan esta actividad en paralelo. Todas pueden reportar su avance.') + '</label>' +
           '<div class="btn-row" style="gap:10px;flex-wrap:wrap">' + resp.map(function (r) {
             return '<label class="check" style="margin:0"><input type="checkbox" data-apoyo value="' + esc(r.v) + '"' + (a && (a.apoyo || []).some(function (x) { return x.email === r.v; }) ? ' checked' : '') + '> ' + esc(r.t) + '</label>';
           }).join('') + '</div></div>' +
-        '<div><label>Inicio *</label><input type="date" name="fechaInicioPlan" required value="' + esc(a ? a.fechaInicioPlan : c.hoy) + '"></div>' +
-        '<div><label>Fin *</label><input type="date" name="fechaFinPlan" required data-despues="fechaInicioPlan" value="' + esc(a && a.fechaFinPlan) + '"></div>' +
         '<div class="full"><label class="check"><input type="checkbox" name="esHito"' + (a && a.esHito ? ' checked' : '') + '> Es un hito (una sola fecha, no suma avance)</label></div>' +
-      '</div>' +
-      '<details class="seccion"><summary>Más opciones</summary><div class="cuerpo"><div class="form">' +
+
         '<div><label>Peso manual' + U.ayuda('Vacío = se calcula por duración. Todos los pesos se ajustan para sumar 100%.') + '</label><input type="number" name="pesoManual" min="0" max="1000" step="0.1" value="' + esc(a && a.pesoManual) + '"></div>' +
         '<div><label>Predecesoras (EDT)</label><input type="text" name="predecesoras" placeholder="1.1, 1.2" value="' + esc(a && a.predecesoras) + '"></div>' +
         (c.proyecto.modCostos ? '<div><label>Presupuesto (' + esc(c.proyecto.moneda || 'Bs') + ')</label><input type="number" name="presupuesto" min="0" step="0.01" value="' + esc(a && a.presupuesto) + '"></div>' : '') +
@@ -461,7 +463,7 @@
     const pid = det.proyecto.id;
     return A.api('getDashboardTradicional', { proyectoId: pid }).then(function (d) {
       if (!d.gantt.length) {
-        body.innerHTML = '<div class="card empty"><h3>Todavía no hay cronograma</h3><p>Carga las actividades en la pestaña Cronograma.</p></div>';
+        body.innerHTML = '<div class="card empty"><h3>Todavía no hay cronograma</h3><p>Cuando cargues las actividades, aquí verás el avance, la curva S y el Gantt.</p><button class="primary" data-ir-tab="cronograma">Ir al Cronograma</button></div>';
         return;
       }
       const i = d.indicadores, dg = d.diagnostico;

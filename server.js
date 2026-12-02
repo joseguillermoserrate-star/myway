@@ -42,6 +42,7 @@ const CFG = {
 const DIR_APP = path.join(__dirname, 'app');
 /** Solo vuelve a direcciones internas de la app del tipo /?p=PRY-0001&tab=avance (evita redirecciones abiertas). */
 const destinoSeguro = s => (typeof s === 'string' && /^\/\?[A-Za-z0-9=&._%-]{1,200}$/.test(s)) ? s : '';
+const respaldoExterno = require('./runtime/respaldoExterno');
 const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex');
 const seguro = CFG.url.startsWith('https://');
 
@@ -515,7 +516,11 @@ var k=0,iv=setInterval(function(){if(ini()||++k>20)clearInterval(iv)},400);w.app
   app.get('/mcp/:llave', (req, res) => res.status(405).set('Allow', 'POST').json({ error: 'Usa POST (Streamable HTTP).' }));
   app.delete('/mcp/:llave', (req, res) => res.status(405).set('Allow', 'POST').end());
 
-  app.get('/salud', (req, res) => res.json({ ok: true, servicio: 'myway', version: VERSION }));
+  app.get('/salud', (req, res) => {
+    let externo = null;
+    try { const e = JSON.parse(ctx.almacen.getProp('RESPALDO_EXTERNO') || 'null'); if (e) externo = { fecha: e.fecha, ok: e.ok }; } catch (e) { /* sin dato */ }
+    res.json({ ok: true, servicio: 'myway', version: VERSION, respaldoExterno: respaldoExterno.configDesdeEntorno() ? (externo || 'pendiente') : 'no configurado' });
+  });
   app.use((req, res) => res.status(404).type('text/plain').send('No encontrado.'));
   return app;
 }
@@ -578,7 +583,10 @@ function limpiarAdjuntos(ctx) {
 
 function respaldar(ctx, fecha) {
   const dir = path.join(ctx.op.datos, 'respaldos');
-  ctx.almacen.respaldar(path.join(dir, `myway-${fecha}.db`));
+  const archivoDb = path.join(dir, `myway-${fecha}.db`);
+  ctx.almacen.respaldar(archivoDb);
+  // Copia externa cifrada (si está configurada): no bloquea a la app
+  if (respaldoExterno.configDesdeEntorno()) respaldoExterno.respaldarExterno(ctx, fecha, archivoDb).catch(e => console.error('Respaldo externo:', e.message));
   const archivos = fs.readdirSync(dir).filter(f => /^myway-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort();
   archivos.slice(0, Math.max(0, archivos.length - ctx.op.diasRespaldo)).forEach(f => fs.unlinkSync(path.join(dir, f)));
 }

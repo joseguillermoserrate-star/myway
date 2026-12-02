@@ -421,8 +421,13 @@ function apiSaveActividad_(q) {
   const pid = requerido_(q.proyectoId, 'proyecto');
   Auth.require(pid, 'PLAN_EDITAR');
   const p = proyectoTrad_(pid);
-  const fase = Db.get('Fases', requerido_(q.faseId, 'Fase'));
-  if (!fase || fase.proyectoId !== pid) throw new Error('Selecciona una fase válida.');
+  let fase = q.faseId ? Db.get('Fases', q.faseId) : null;
+  if (q.faseId && (!fase || fase.proyectoId !== pid)) throw new Error('Selecciona una fase válida.');
+  if (!fase) {
+    // Sin fase elegida: se usa la última del proyecto o se crea "General"
+    const fs_ = fasesProyecto_(pid);
+    fase = fs_.length ? fs_[fs_.length - 1] : Db.tx(function (tx) { return tx.insert('Fases', { proyectoId: pid, nombre: 'General', orden: 1, codigoEdt: '1' }); });
+  }
   const datos = {
     faseId: fase.id, nombre: txt_(q.nombre, 200), responsableEmail: txt_(q.responsableEmail, 150).toLowerCase(),
     fechaInicioPlan: txt_(q.fechaInicioPlan, 10), fechaFinPlan: txt_(q.esHito ? (q.fechaFinPlan || q.fechaInicioPlan) : q.fechaFinPlan, 10),
@@ -1133,5 +1138,33 @@ function snapshotDiario() {
   activos.forEach(function (p) {
     try { Db.tx(function (tx) { snapshotProyecto_(tx, p); }); } catch (e) { console.error('Snapshot ' + p.id, e); }
   });
+  try { alertaSemaforos_(activos); } catch (e) { console.error('Alerta de semáforo', e); }
   return activos.length;
+}
+
+/**
+ * Avisa al grupo del proyecto cuando su semáforo cambia de color respecto del último aviso.
+ * Un solo mensaje por cambio; sin grupo de chat no se envía nada (se ve en el dashboard).
+ */
+function alertaSemaforos_(proyectos) {
+  if (ajuste_('avisos.semaforo') === false) return 0;
+  _ultimosSnapshots = null; // recién tomados: se vuelven a leer
+  const props = PropertiesService.getScriptProperties();
+  const TXT = { verde: '🟢 en plan', amarillo: '🟡 en atención', rojo: '🔴 atrasado' };
+  let n = 0;
+  proyectos.forEach(function (p) {
+    const ind = indicadoresProyecto_(p);
+    if (!ind || !ind.semaforo) return;
+    const clave = 'SEMAFORO_' + p.id, antes = props.getProperty(clave);
+    if (antes === ind.semaforo) return;
+    props.setProperty(clave, ind.semaforo);
+    if (!antes) return; // primera medición: solo se registra
+    if (!(p.chatWebhook || p.telegramChatId)) return;
+    const pct = function (x) { return Math.round((x || 0) * 100) + '%'; };
+    const texto = '*' + p.nombre + '* pasó de ' + (TXT[antes] || antes) + ' a ' + TXT[ind.semaforo] + ': ' +
+      pct(ind.realPct) + ' real frente a ' + pct(ind.planPct) + ' planificado.' +
+      (ind.semaforo === 'verde' ? '' : ' Revisa el dashboard para ver dónde está el atraso.') + (urlApp_() ? '\n' + urlApp_() + '/?p=' + p.id + '&tab=dashboard' : '');
+    if (avisarChat_(p, texto)) n++;
+  });
+  return n;
 }

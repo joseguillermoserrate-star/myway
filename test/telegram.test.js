@@ -51,8 +51,23 @@ tgProc.stdout.once('data', async d => {
     assert(pb.ok && pb.data.enviados[0] === 'Telegram', JSON.stringify(pb));
     const recibidos = recibidosLeer();
     assert.equal(recibidos[0].chat_id, '-1009876543210'); assert(/Proyecto TG/.test(recibidos[0].text) && recibidos[0].parse_mode === 'Markdown'); ok('mensaje de prueba llega al grupo');
+    // Alerta de semáforo: una actividad sin fase (se crea "General"), línea base y foto diaria
+    const act = api('saveActividad', { proyectoId: id, nombre: 'Diseño', fechaInicioPlan: '2026-12-01', fechaFinPlan: '2026-12-31' });
+    assert(act.ok, JSON.stringify(act)); ok('se crea una actividad sin elegir fase');
+    assert(api('getCronograma', { proyectoId: id }).data.fases.some(f => f.nombre === 'General')); ok('si no hay fases, se crea la fase General');
+    assert(api('congelarLineaBase', { proyectoId: id }).ok);
+    ctx.entorno.ejecutar('', a => a.snapshotDiario());
+    const antesSem = recibidosLeer().length;
+    const actual = ctx.almacen.getProp('SEMAFORO_' + id);
+    assert(actual, 'debería registrar el color');
+    assert.equal(recibidosLeer().length, antesSem); ok('la primera medición del semáforo no envía mensaje');
+    ctx.almacen.setProp('SEMAFORO_' + id, actual === 'verde' ? 'rojo' : 'verde');
+    assert.equal(ctx.entorno.ejecutar('', a => a.alertaSemaforos_([a.Db.get('Proyectos', id)])), 1);
+    const msgSem = recibidosLeer().pop();
+    assert(/Proyecto TG\*? pasó de/.test(msgSem.text) && /myway\.test\/\?p=/.test(msgSem.text), msgSem.text); ok('cuando cambia el color, avisa al grupo con el enlace al dashboard');
+    assert.equal(ctx.entorno.ejecutar('', a => a.alertaSemaforos_([a.Db.get('Proyectos', id)])), 0); ok('sin cambio de color no vuelve a avisar');
     ctl(puerto, '/falla-formato');
-    assert(api('probarChat', { proyectoId: id }).ok); const r2 = recibidosLeer(); assert(!r2[1].parse_mode && !/\*/.test(r2[1].text)); ok('si el formato falla, reenvía como texto simple');
+    assert(api('probarChat', { proyectoId: id }).ok); const r2 = recibidosLeer(); const ult = r2[r2.length - 1]; assert(!ult.parse_mode && !/\*/.test(ult.text)); ok('si el formato falla, reenvía como texto simple');
     ctl(puerto, '/normal');
     api('saveProyecto', { proyecto: Object.assign({}, api('getProyecto', { id }).data.proyecto, { telegramChatId: '-100111' }) });
     const malo = api('probarChat', { proyectoId: id });
